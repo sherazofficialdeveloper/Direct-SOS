@@ -166,9 +166,13 @@ describe('Server startup & graceful shutdown', () => {
     jest.resetModules();
   });
 
-  test('MongoDB unavailable -> backend exits non-zero and does not start HTTP server', async () => {
+  test('HTTP server binds immediately and exits non-zero if MongoDB initialization fails', async () => {
     const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => undefined);
-    const listenSpy = jest.fn();
+    const closeSpy = jest.fn((cb) => { if (cb) cb(); });
+    const listenSpy = jest.fn((port, host, cb) => {
+      if (cb) cb();
+      return { close: closeSpy, on: jest.fn() };
+    });
 
     jest.doMock('../src/config/db', () => ({
       connectDB: jest.fn().mockRejectedValue(new Error('MongoDB unreachable')),
@@ -178,10 +182,12 @@ describe('Server startup & graceful shutdown', () => {
     jest.doMock('../src/app', () => ({ listen: listenSpy }));
     jest.doMock('../src/modules/scheduler/scheduler.service', () => ({ start: jest.fn(), stop: jest.fn() }));
 
-    const { start } = require('../src/server');
+    const { start, isServerReady } = require('../src/server');
     await start();
+    expect(listenSpy).toHaveBeenCalled();
+    expect(closeSpy).toHaveBeenCalled();
+    expect(isServerReady()).toBe(false);
     expect(exitSpy).toHaveBeenCalledWith(1);
-    expect(listenSpy).not.toHaveBeenCalled();
 
     exitSpy.mockRestore();
   });

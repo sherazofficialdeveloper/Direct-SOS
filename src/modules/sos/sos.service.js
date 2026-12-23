@@ -293,10 +293,6 @@ async function createSos({ userId, idempotencyKey, location, emergencyMessage, i
     });
   });
 
-  void videoCallService.initiateSosVideoCallRouting(sos).catch((err) => {
-    logger.warn('SOS video-call routing failed or skipped', {
-      sosId: String(sos._id),
-      error: err?.message || 'Video-call routing error',
   if (sos.incidentType !== SOS_TYPES.ASSISTANT) {
     void videoCallService.initiateSosVideoCallRouting(sos).catch((err) => {
       logger.warn('SOS video-call routing failed or skipped', {
@@ -304,7 +300,6 @@ async function createSos({ userId, idempotencyKey, location, emergencyMessage, i
         error: err?.message || 'Video-call routing error',
       });
     });
-  });
   }
 
   wsHub.broadcastEvent({

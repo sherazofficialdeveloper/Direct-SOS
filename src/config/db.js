@@ -127,7 +127,7 @@ async function connectDB() {
     const message = `MongoDB connection failed: ${err.message}`;
     console.error(message);
     logger.error(message, { error: err.message });
-    process.exit(1);
+    throw err;
   }
 
   mongoose.connection.on('disconnected', () => {

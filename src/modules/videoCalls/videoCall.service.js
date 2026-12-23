@@ -320,10 +320,6 @@ async function startAttemptOnCall({ videoCall, caller, group, recipients, startI
 }
 
 async function initiateSosVideoCallRouting(sosOrId) {
-  const sos = typeof sosOrId === 'object' && sosOrId?._id
-    ? sosOrId
-    : await Sos.findById(sosOrId).lean();
-  if (!sos) throw ApiError.notFound('SOS incident not found');
   const sosIdKey = typeof sosOrId === 'object' && sosOrId?._id ? String(sosOrId._id) : String(sosOrId || '');
   if (sosIdKey && inFlightInitiations.has(sosIdKey)) {
     return inFlightInitiations.get(sosIdKey);
@@ -337,15 +333,6 @@ async function initiateSosVideoCallRouting(sosOrId) {
       return { skipped: true, reason: 'ASSISTANT_SOS_EXCLUDED' };
     }
 
-  const existing = await VideoCall.findOne({ sosId: sos._id });
-  if (existing) {
-    let callerRtc = null;
-    if (
-      [VIDEO_CALL_STATUS.RINGING, VIDEO_CALL_STATUS.ACCEPTED].includes(existing.status)
-      && agoraTokenService.isConfigured()
-    ) {
-      const uid = agoraTokenService.deriveAgoraUid(existing.callerId);
-      callerRtc = agoraTokenService.buildRtcToken({ channelName: existing.channelName, uid });
     const existing = await VideoCall.findOne({ sosId: sos._id });
     if (existing) {
       let callerRtc = null;
@@ -358,71 +345,28 @@ async function initiateSosVideoCallRouting(sosOrId) {
       }
       return { videoCall: existing.toJSON(), alreadyExisted: true, rtc: callerRtc };
     }
-    return { videoCall: existing.toJSON(), alreadyExisted: true, rtc: callerRtc };
-  }
 
-  const [org, group, caller] = await Promise.all([
-    sos.organizationId ? Organization.findById(sos.organizationId).lean() : null,
-    sos.collectionId ? Collection.findById(sos.collectionId).lean() : null,
-    User.findById(sos.userId).lean(),
-  ]);
     const [org, group, caller] = await Promise.all([
       sos.organizationId ? Organization.findById(sos.organizationId).lean() : null,
       sos.collectionId ? Collection.findById(sos.collectionId).lean() : null,
       User.findById(sos.userId).lean(),
     ]);
 
-  if (!org || !group || !caller) {
-    return { skipped: true, reason: 'MISSING_ORG_GROUP_OR_CALLER' };
-  }
     if (!org || !group || !caller) {
       return { skipped: true, reason: 'MISSING_ORG_GROUP_OR_CALLER' };
     }
 
-  const perm = computeEffectiveVideoCallPermission({ org, group, user: caller });
-  if (!perm.effectiveEnabled) {
-    return { skipped: true, reason: perm.reason };
-  }
     const perm = computeEffectiveVideoCallPermission({ org, group, user: caller });
     if (!perm.effectiveEnabled) {
       return { skipped: true, reason: perm.reason };
     }
 
-  const recipients = await resolveValidForwardingRecipients({
-    orgId: org._id,
-    caller,
-    group,
-  });
     const recipients = await resolveValidForwardingRecipients({
       orgId: org._id,
       caller,
       group,
     });
 
-  const baseChannel = buildUniqueChannelName(sos._id, 0);
-  if (!agoraTokenService.isConfigured() || recipients.length === 0) {
-    const reason = !agoraTokenService.isConfigured() ? 'AGORA_UNCONFIGURED' : 'NO_RECIPIENTS_CONFIGURED';
-    const fallbackCall = await VideoCall.create({
-      organizationId: org._id,
-      sosId: sos._id,
-      groupId: group._id,
-      callerId: caller._id,
-      assignedRecipientIds: recipients.map((r) => r._id),
-      channelName: baseChannel,
-      status: VIDEO_CALL_STATUS.SIM_FALLBACK_OFFERED,
-      terminationReason: reason,
-      simFallbackOffered: true,
-      simFallbackNumber: group.emergencyCallNumber || '',
-      endedAt: new Date(),
-    });
-    wsHub.broadcastEvent({
-      eventType: 'video_call.failed',
-      eventId: `vc_fail:${fallbackCall._id}`,
-      organizationId: String(org._id),
-      targetUserIds: [String(caller._id)],
-      payload: {
-        videoCallId: String(fallbackCall._id),
-        sosId: String(sos._id),
     const baseChannel = buildUniqueChannelName(sos._id, 0);
     if (!agoraTokenService.isConfigured() || recipients.length === 0) {
       const reason = !agoraTokenService.isConfigured() ? 'AGORA_UNCONFIGURED' : 'NO_RECIPIENTS_CONFIGURED';
@@ -436,9 +380,6 @@ async function initiateSosVideoCallRouting(sosOrId) {
         status: VIDEO_CALL_STATUS.SIM_FALLBACK_OFFERED,
         terminationReason: reason,
         simFallbackOffered: true,
-        emergencyCallNumber: group.emergencyCallNumber || '',
-        reason,
-      },
         simFallbackNumber: group.emergencyCallNumber || '',
         endedAt: new Date(),
       });
@@ -490,32 +431,17 @@ async function initiateSosVideoCallRouting(sosOrId) {
       recipients,
       startIndex: 0,
     });
-    return { videoCall: fallbackCall.toJSON(), alreadyExisted: false, rtc: null };
-  }
 
-  let videoCall;
-  try {
-    videoCall = await VideoCall.create({
     await auditService.recordAuditEvent({
       actorId: caller._id,
       actorRole: caller.role,
       organizationId: org._id,
-      sosId: sos._id,
-      groupId: group._id,
-      callerId: caller._id,
-      assignedRecipientIds: recipients.map((r) => r._id),
-      channelName: baseChannel,
-      status: VIDEO_CALL_STATUS.RINGING,
       action: 'video_call.initiate',
       targetResource: 'VideoCall',
       targetId: videoCall._id,
       outcome: 'success',
       metadata: { sosId: String(sos._id), recipientCount: recipients.length },
     });
-  } catch (err) {
-    if (err.code === 11000) {
-      const raced = await VideoCall.findOne({ sosId: sos._id });
-      if (raced) return { videoCall: raced.toJSON(), alreadyExisted: true, rtc: null };
 
     return {
       videoCall: started.videoCall.toJSON(),
@@ -533,34 +459,9 @@ async function initiateSosVideoCallRouting(sosOrId) {
     if (sosIdKey) {
       inFlightInitiations.delete(sosIdKey);
     }
-    throw err;
   }
-
-  const started = await startAttemptOnCall({
-    videoCall,
-    caller,
-    group,
-    recipients,
-    startIndex: 0,
-  });
-
-  await auditService.recordAuditEvent({
-    actorId: caller._id,
-    actorRole: caller.role,
-    organizationId: org._id,
-    action: 'video_call.initiate',
-    targetResource: 'VideoCall',
-    targetId: videoCall._id,
-    outcome: 'success',
-    metadata: { sosId: String(sos._id), recipientCount: recipients.length },
-  });
-
-  return {
-    videoCall: started.videoCall.toJSON(),
-    alreadyExisted: false,
-    rtc: started.callerRtc,
-  };
 }
+
 
 async function advanceCallForwarding({ videoCallId, attemptIndex, reason = 'timeout' }) {
   const claimed = await VideoCall.findOneAndUpdate(

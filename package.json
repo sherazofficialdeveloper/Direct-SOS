@@ -12,7 +12,7 @@
     "seed:admin": "node src/seeds/createAdmin.js"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1121.0",
