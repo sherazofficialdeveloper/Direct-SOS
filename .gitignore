@@ -1,0 +1,16 @@
+node_modules/
+.env
+.env.local
+.env.*
+!.env.example
+*-firebase-adminsdk-*.json
+firebase-adminsdk-*.json
+uploads/
+test-uploads*/
+coverage/
+*.log
+npm-debug.log*
+.DS_Store
+dist/
+build/
+.apk
