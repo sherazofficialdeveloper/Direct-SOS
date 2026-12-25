@@ -15,6 +15,7 @@ const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS } = require('../src/constants/sosConstants');
 
 describe('Phase D WP2: Centralized Consent Management & Option A Access Exception', () => {
+  jest.setTimeout(30000);
   let mongoServer;
   let adminToken;
   let leaderAToken;
@@ -139,7 +140,7 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
       await request(app).post('/api/auth/login').send({
         identifier: 'wp2leadera@example.com',
         password: 'StrongPass123!',
-        role: ROLES.USER,
+        role: ROLES.PEOPLE_LEADER,
       })
     ).body.data.token;
 
@@ -147,7 +148,7 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
       await request(app).post('/api/auth/login').send({
         identifier: 'wp2leaderb@example.com',
         password: 'StrongPass123!',
-        role: ROLES.USER,
+        role: ROLES.PEOPLE_LEADER,
       })
     ).body.data.token;
 

@@ -137,6 +137,7 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
         identifier: 'leadera@example.com',
         password: 'StrongPass123!',
         role: ROLES.USER,
+        role: ROLES.PEOPLE_LEADER,
       })
     ).body.data.token;
 

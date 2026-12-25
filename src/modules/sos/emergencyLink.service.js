@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const env = require('../../config/env');
 const Sos = require('./sos.model');
 const Collection = require('../collections/collection.model');
+const Organization = require('../organizations/organization.model');
+const { ORGANIZATION_STATUS } = require('../organizations/organization.model');
 const User = require('../users/user.model');
 const ApiError = require('../../utils/ApiError');
 const { SOS_STATUS, COMPONENT_STATUS, LIVE_LOCATION_STATUS } = require('../../constants/sosConstants');
@@ -40,9 +42,15 @@ function safeMediaComponent(component, token, componentName) {
  * expiry/cache to go stale.
  */
 async function getPublicMediaStream(token, componentName) {
-  const sos = await Sos.findOne({ emergencyToken: token });
+  const sos = await Sos.findOne({ emergencyToken: token, pendingDeletion: { $ne: true } });
   if (!sos || sos.status !== SOS_STATUS.ACTIVE) {
     throw ApiError.notFound('Emergency information is not available');
+  }
+  if (sos.organizationId) {
+    const org = await Organization.findById(sos.organizationId).select('status').lean();
+    if (org && org.status !== ORGANIZATION_STATUS.ACTIVE) {
+      throw ApiError.notFound('Emergency information is not available');
+    }
   }
 
   const component = sos.components[componentName];
@@ -71,10 +79,16 @@ async function getPublicMediaStream(token, componentName) {
  * through, including if this function is extended later.
  */
 async function getPublicEmergencyView(token) {
-  const sos = await Sos.findOne({ emergencyToken: token });
+  const sos = await Sos.findOne({ emergencyToken: token, pendingDeletion: { $ne: true } });
 
   if (!sos || sos.status !== SOS_STATUS.ACTIVE) {
     throw ApiError.notFound('Emergency information is not available');
+  }
+  if (sos.organizationId) {
+    const org = await Organization.findById(sos.organizationId).select('status').lean();
+    if (org && org.status !== ORGANIZATION_STATUS.ACTIVE) {
+      throw ApiError.notFound('Emergency information is not available');
+    }
   }
 
   if (

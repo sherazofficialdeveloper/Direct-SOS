@@ -24,6 +24,19 @@ const { USER_STATUS } = require('../../constants/sosConstants');
 const escapeRegex = require('../../utils/escapeRegex');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 
+async function listPublicOrganizations() {
+  const items = await Organization.find({ status: ORGANIZATION_STATUS.ACTIVE })
+    .select('_id name code status')
+    .sort({ name: 1 })
+    .lean();
+  return items.map((item) => ({
+    id: String(item._id),
+    name: item.name,
+    code: item.code,
+    status: item.status,
+  }));
+}
+
 async function listOrganizations(query = {}) {
   const { page, limit, skip } = parsePagination(query, { defaultLimit: 50, maxLimit: 100 });
   const filter = {};
@@ -170,6 +183,15 @@ async function setOrganizationStatus(id, status, reqUser) {
   org.status = status;
   org.updatedBy = reqUser._id;
   await org.save();
+
+  if (status === ORGANIZATION_STATUS.INACTIVE) {
+    const orgUsers = await User.find({ organizationId: org._id }).select('_id').lean();
+    const orgUserIds = orgUsers.map((u) => u._id);
+    if (orgUserIds.length > 0) {
+      await PushToken.deleteMany({ userId: { $in: orgUserIds } });
+    }
+    wsHub.disconnectOrganizationClients(org._id, 'This organization has been deactivated.');
+  }
 
   await auditService.recordAuditEvent({
     actorId: reqUser._id,
@@ -375,6 +397,7 @@ async function getUnassignedRecordsSummary() {
 }
 
 module.exports = {
+  listPublicOrganizations,
   listOrganizations,
   getOrganizationById,
   createOrganization,

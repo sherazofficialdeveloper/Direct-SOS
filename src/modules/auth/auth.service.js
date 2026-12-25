@@ -51,9 +51,23 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
   }
 
   if (selectedRole) {
-    const isUserPortal = selectedRole === ROLES.USER && [ROLES.USER, ROLES.PEOPLE_LEADER].includes(user.role);
-    if (!isUserPortal && user.role !== selectedRole) {
-      throw ApiError.forbidden('This account is not authorized for the selected sign-in mode.');
+    const normalizedRequestedRole = String(selectedRole).trim().toLowerCase() === 'officer'
+      ? ROLES.USER
+      : String(selectedRole).trim().toLowerCase();
+    if (user.role !== normalizedRequestedRole) {
+      const actualLabel = user.role === ROLES.ADMIN
+        ? 'Admin'
+        : user.role === ROLES.PEOPLE_LEADER
+          ? 'People Leader'
+          : 'Officer';
+      const selectedLabel = normalizedRequestedRole === ROLES.ADMIN
+        ? 'Admin'
+        : normalizedRequestedRole === ROLES.PEOPLE_LEADER
+          ? 'People Leader'
+          : 'Officer';
+      throw ApiError.forbidden(
+        `Role mismatch for the selected sign-in mode: this account is registered as ${actualLabel}, not ${selectedLabel}. Please switch to the ${actualLabel} tab.`
+      );
     }
   }
 

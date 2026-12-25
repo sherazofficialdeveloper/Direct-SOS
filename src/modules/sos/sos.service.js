@@ -23,6 +23,7 @@ const dispatchService = require('./dispatch.service');
 const videoCallService = require('../videoCalls/videoCall.service');
 const consentService = require('../consents/consent.service');
 const schedulerService = require('../scheduler/scheduler.service');
+const auditService = require('../audit/audit.service');
 const { resolveReportDateRange } = require('./reportDate.util');
 
 // ---------------------------------------------------------------------
@@ -156,6 +157,9 @@ async function getSosOrThrow(id) {
 async function getSosById(id, reqUser) {
   const sos = await getSosOrThrow(id);
   assertSameOrganization(reqUser, sos.organizationId);
+  if (reqUser.role === ROLES.USER && sos.status === SOS_STATUS.DEACTIVATED) {
+    throw ApiError.notFound('SOS not found');
+  }
   const isOwnerOrAdmin = isAdmin(reqUser) || String(sos.userId) === String(reqUser.id);
   if (!isOwnerOrAdmin) {
     const requester = await User.findById(reqUser.id).select('collectionId groupMemberships status role deletedAt');
@@ -344,11 +348,36 @@ async function listSos(query, reqUser) {
     if (query.status && query.status !== 'all') filter.status = query.status;
     if (query.collectionId) filter.collectionId = query.collectionId;
     if (query.userId) filter.userId = query.userId;
+  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    const leaderGroupIds = [];
+    if (reqUser.collectionId) leaderGroupIds.push(String(reqUser.collectionId));
+    if (Array.isArray(reqUser.groupMemberships)) {
+      for (const m of reqUser.groupMemberships) {
+        const cid = m?.collectionId?._id || m?.collectionId;
+        if (cid) leaderGroupIds.push(String(cid));
+      }
+    }
+    const allowedIds = [...new Set(leaderGroupIds)];
+    if (query.collectionId) {
+      if (!allowedIds.includes(String(query.collectionId))) {
+        throw ApiError.forbidden('You do not have permission to access SOS records for this group');
+      }
+      filter.collectionId = query.collectionId;
+    } else {
+      filter.$or = [{ collectionId: { $in: allowedIds } }, { userId: reqUser.id }];
+    }
+    if (query.status && query.status !== 'all') filter.status = query.status;
   } else {
     // Non-admins can only ever see their own SOS records — any
     // userId/collectionId in the query is ignored, never trusted.
+    // Ordinary Officers (ROLES.USER) can only see their own non-deactivated SOS records.
     filter.userId = reqUser.id;
     if (query.status && query.status !== 'all') filter.status = query.status;
+    if (query.status && query.status !== 'all') {
+      filter.status = query.status === SOS_STATUS.DEACTIVATED ? '__none__' : query.status;
+    } else {
+      filter.status = { $ne: SOS_STATUS.DEACTIVATED };
+    }
   }
 
   if (query.incidentType && query.incidentType !== 'all') {
@@ -600,8 +629,28 @@ async function cancelSos(id, reqUser) {
  * operations, but an emergency that's been deactivated can't keep
  * broadcasting live location either.
  */
+function assertLeaderOrAdminSosAccess(sos, reqUser) {
+  assertSameOrganization(reqUser, sos.organizationId);
+  if (isAdmin(reqUser)) return;
+  if (reqUser.role !== ROLES.PEOPLE_LEADER) {
+    throw ApiError.forbidden('Only Super Admin or authorized People Leaders can perform this action');
+  }
+  const allowedIds = new Set();
+  if (reqUser.collectionId) allowedIds.add(String(reqUser.collectionId));
+  if (Array.isArray(reqUser.groupMemberships)) {
+    for (const m of reqUser.groupMemberships) {
+      const cid = m?.collectionId?._id || m?.collectionId;
+      if (cid) allowedIds.add(String(cid));
+    }
+  }
+  if (!allowedIds.has(String(sos.collectionId))) {
+    throw ApiError.forbidden('You do not have permission to manage SOS records for this group');
+  }
+}
+
 async function deactivateSos(id, reqUser) {
   const sos = await getSosOrThrow(id);
+  assertLeaderOrAdminSosAccess(sos, reqUser);
 
   if (sos.status !== SOS_STATUS.ACTIVE) {
     throw ApiError.conflict('Only an active SOS can be deactivated');
@@ -622,6 +671,52 @@ async function deactivateSos(id, reqUser) {
     updated.liveLocation.status = LIVE_LOCATION_STATUS.STOPPED_SOS_DEACTIVATED;
   }
 
+  await auditService.recordAuditEvent({
+    actorId: reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: updated.organizationId || null,
+    action: 'sos.deactivate',
+    targetResource: 'Sos',
+    targetId: updated._id,
+    outcome: 'success',
+  });
+
+  return updated;
+}
+
+async function resolveSos(id, reqUser) {
+  const sos = await getSosOrThrow(id);
+  assertLeaderOrAdminSosAccess(sos, reqUser);
+
+  if (sos.status !== SOS_STATUS.ACTIVE) {
+    throw ApiError.conflict('Only an active SOS can be resolved');
+  }
+
+  const updated = await Sos.findOneAndUpdate(
+    { _id: id, status: SOS_STATUS.ACTIVE },
+    { $set: { status: SOS_STATUS.RESOLVED, resolvedAt: new Date(), resolvedBy: reqUser.id } },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw ApiError.conflict('This SOS can no longer be resolved');
+  }
+
+  if (updated.liveLocation.status === LIVE_LOCATION_STATUS.ACTIVE) {
+    await stopLiveLocationInternal(id, LIVE_LOCATION_STATUS.STOPPED_SOS_DEACTIVATED);
+    updated.liveLocation.status = LIVE_LOCATION_STATUS.STOPPED_SOS_DEACTIVATED;
+  }
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: updated.organizationId || null,
+    action: 'sos.resolve',
+    targetResource: 'Sos',
+    targetId: updated._id,
+    outcome: 'success',
+  });
+
   return updated;
 }
 
@@ -630,11 +725,28 @@ async function deleteSos(id, reqUser) {
     throw ApiError.forbidden('Only an admin can delete an SOS');
   }
   const sos = await getSosOrThrow(id);
+  if (sos.legalHold) {
+    throw ApiError.forbidden('This SOS incident is under legal hold and cannot be deleted');
+  }
+  if (sos.liveLocation?.status === LIVE_LOCATION_STATUS.ACTIVE) {
+    await stopLiveLocationInternal(id, LIVE_LOCATION_STATUS.STOPPED_SOS_DEACTIVATED);
+  }
   await Promise.all([
-    Sos.deleteOne({_id: sos._id}),
-    LiveLocationUpdate.deleteMany({sosId: sos._id}),
-    Notification.deleteMany({sosId: sos._id}),
+    Sos.updateOne(
+      { _id: sos._id },
+      { $set: { pendingDeletion: true, deletedAt: new Date(), deletedBy: reqUser.id } }
+    ),
     schedulerService.cancelJobsForSos(JOB_TYPE_LIVE_LOCATION_EXPIRY, id),
+    auditService.recordAuditEvent({
+      actorId: reqUser.id,
+      actorRole: reqUser.role,
+      organizationId: sos.organizationId || null,
+      action: 'sos.delete',
+      targetResource: 'Sos',
+      targetId: sos._id,
+      outcome: 'success',
+      metadata: { softDeleted: true },
+    }),
   ]);
   return sos;
 }
@@ -907,6 +1019,7 @@ module.exports = {
   dispatchSosAfterPersistence,
   cancelSos,
   deactivateSos,
+  resolveSos,
   deleteSos,
   reportLocation,
   reportMedia,

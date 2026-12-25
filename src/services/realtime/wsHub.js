@@ -124,6 +124,23 @@ function broadcastEvent({ eventType, eventId = null, organizationId = null, coll
   return sentCount;
 }
 
+function disconnectOrganizationClients(organizationId, reason = 'Organization deactivated') {
+  if (!wss || !organizationId) return 0;
+  const targetOrg = String(organizationId);
+  let closedCount = 0;
+  for (const client of wss.clients) {
+    if (client.clientContext?.organizationId === targetOrg && client.clientContext?.role !== ROLES.ADMIN) {
+      try {
+        client.close(4003, reason);
+        closedCount += 1;
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  return closedCount;
+}
+
 function closeWebSocketServer() {
   if (!wss) return;
   for (const client of wss.clients) {
@@ -144,6 +161,7 @@ function closeWebSocketServer() {
 module.exports = {
   attachWebSocketServer,
   broadcastEvent,
+  disconnectOrganizationClients,
   closeWebSocketServer,
 };
 

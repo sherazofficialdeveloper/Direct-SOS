@@ -4,6 +4,15 @@ const ApiResponse = require('../../utils/ApiResponse');
 const ApiError = require('../../utils/ApiError');
 const httpStatus = require('../../constants/httpStatus');
 
+const listPublicOrganizations = asyncHandler(async (req, res) => {
+  const organizations = await organizationService.listPublicOrganizations();
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Active organizations retrieved',
+    data: { organizations },
+  });
+});
+
 const listOrganizations = asyncHandler(async (req, res) => {
   const data = await organizationService.listOrganizations(req.query);
   ApiResponse.send(res, {
@@ -87,6 +96,7 @@ const getUnassignedSummary = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  listPublicOrganizations,
   listOrganizations,
   getMyOrganization,
   getOrganization,

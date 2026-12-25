@@ -14,6 +14,8 @@ const {
 
 const router = express.Router();
 
+router.get('/public', organizationController.listPublicOrganizations);
+
 router.use(authenticate);
 
 router.get('/mine', organizationController.getMyOrganization);

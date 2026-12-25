@@ -19,6 +19,7 @@ const loginValidation = [
     .withMessage('Password must be at least 8 characters'),
   body('role')
     .optional()
+    .customSanitizer((val) => (String(val || '').trim().toLowerCase() === 'officer' ? 'user' : val))
     .isIn(ALL_ROLES)
     .withMessage('Select a valid sign-in mode'),
 ];

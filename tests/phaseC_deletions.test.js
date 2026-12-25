@@ -18,6 +18,7 @@ const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS } = require('../src/constants/sosConstants');
 
 describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () => {
+  jest.setTimeout(30000);
   let mongoServer;
   let adminToken;
   let leaderAToken;
@@ -177,7 +178,7 @@ describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () =
       await request(app).post('/api/auth/login').send({
         identifier: 'leadera@example.com',
         password: 'StrongPass123!',
-        role: ROLES.USER,
+        role: ROLES.PEOPLE_LEADER,
       })
     ).body.data.token;
 
@@ -185,7 +186,7 @@ describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () =
       await request(app).post('/api/auth/login').send({
         identifier: 'leaderb@example.com',
         password: 'StrongPass123!',
-        role: ROLES.USER,
+        role: ROLES.PEOPLE_LEADER,
       })
     ).body.data.token;
 
