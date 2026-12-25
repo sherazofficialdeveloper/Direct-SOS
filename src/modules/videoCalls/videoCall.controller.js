@@ -109,6 +109,15 @@ const listHistory = asyncHandler(async (req, res) => {
   });
 });
 
+const toggleOrganizationVideoCalling = asyncHandler(async (req, res) => {
+  const result = await videoCallService.toggleOrganizationVideoCalling(req.body || {}, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Organization video calling settings updated',
+    data: result,
+  });
+});
+
 module.exports = {
   initiate,
   accept,
@@ -117,6 +126,7 @@ module.exports = {
   refreshToken,
   confirmSimFallback,
   getConfig,
+  toggleOrganizationVideoCalling,
   updateGroupSettings,
   updateIndividualPermissions,
   updateMyPreference,

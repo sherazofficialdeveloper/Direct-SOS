@@ -14,6 +14,7 @@ const { resolveTenantScope, buildOrganizationFilter } = require('../../utils/ten
 const { buildWorkbookBuffer, readXlsxRows } = require('./excel.util');
 
 const EXCEL_ENTITIES = Object.freeze({
+  UNIFIED: 'unified',
   ORGANIZATIONS: 'organizations',
   GROUPS: 'groups',
   PEOPLE_LEADERS: 'people_leaders',
@@ -97,6 +98,39 @@ const ENTITY_SCHEMAS = Object.freeze({
       groupNames: 'Melbourne Field Team',
     },
   },
+  [EXCEL_ENTITIES.UNIFIED]: {
+    requiredHeaders: ['recordType'],
+    columns: [
+      { header: 'recordType', key: 'recordType', width: 16 },
+      { header: 'organizationCode', key: 'organizationCode', width: 18 },
+      { header: 'groupName', key: 'groupName', width: 24 },
+      { header: 'groupType', key: 'groupType', width: 14 },
+      { header: 'emergencyCallNumber', key: 'emergencyCallNumber', width: 20 },
+      { header: 'fullName', key: 'fullName', width: 24 },
+      { header: 'username', key: 'username', width: 20 },
+      { header: 'email', key: 'email', width: 28 },
+      { header: 'mobileNumber', key: 'mobileNumber', width: 18 },
+      { header: 'role', key: 'role', width: 16 },
+      { header: 'isWelfareCheckGroup', key: 'isWelfareCheckGroup', width: 20 },
+      { header: 'welfareReminderTime', key: 'welfareReminderTime', width: 20 },
+      { header: 'welfareTimezone', key: 'welfareTimezone', width: 24 },
+    ],
+    sampleRow: {
+      recordType: 'user',
+      organizationCode: 'ACME',
+      groupName: 'Melbourne Field Team',
+      groupType: 'workers',
+      emergencyCallNumber: '000',
+      fullName: 'Jordan User',
+      username: 'jordan.user',
+      email: 'user@acme.example',
+      mobileNumber: '+61400333444',
+      role: 'user',
+      isWelfareCheckGroup: 'false',
+      welfareReminderTime: '',
+      welfareTimezone: 'Australia/Melbourne',
+    },
+  },
 });
 
 function assertValidEntity(entity) {
@@ -123,7 +157,7 @@ function assertExportPermission(entity, reqUser) {
   assertValidEntity(entity);
   if (reqUser.role === ROLES.ADMIN) return;
   if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    if (![EXCEL_ENTITIES.GROUPS, EXCEL_ENTITIES.USERS].includes(entity)) {
+    if (![EXCEL_ENTITIES.UNIFIED, EXCEL_ENTITIES.GROUPS, EXCEL_ENTITIES.USERS].includes(entity)) {
       throw ApiError.forbidden('People Leaders can only export Groups or Users within their authorized scope');
     }
     return;
@@ -135,7 +169,7 @@ function assertImportPermission(entity, reqUser) {
   assertValidEntity(entity);
   if (reqUser.role === ROLES.ADMIN) return;
   if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    if (entity !== EXCEL_ENTITIES.USERS) {
+    if (![EXCEL_ENTITIES.UNIFIED, EXCEL_ENTITIES.USERS].includes(entity)) {
       throw ApiError.forbidden('People Leaders can only import Users within their authorized organization and groups');
     }
     return;
@@ -193,8 +227,87 @@ async function exportEntityWorkbook(entity, query = {}, reqUser) {
     ]);
   }
 
-  const orgDocs = await Organization.find(scope ? { _id: scope } : {}).lean();
+  const orgDocs = await Organization.find(scope ? { _id: scope } : { name: { $not: /^enforix$/i }, code: { $not: /^enforix$/i } }).lean();
   const orgCodeMap = new Map(orgDocs.map((o) => [String(o._id), o.code]));
+
+  if (entity === EXCEL_ENTITIES.UNIFIED) {
+    const groupFilter = { ...orgFilter, pendingDeletion: { $ne: true } };
+    if (reqUser.role === ROLES.PEOPLE_LEADER) {
+      groupFilter._id = { $in: getLeaderPermittedGroupIds(reqUser) };
+    }
+    const groups = await Collection.find(groupFilter).sort({ name: 1 }).lean();
+
+    const userFilter = {
+      ...orgFilter,
+      role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
+      deletedAt: null,
+      pendingDeletion: { $ne: true },
+    };
+    if (reqUser.role === ROLES.PEOPLE_LEADER) {
+      const permitted = getLeaderPermittedGroupIds(reqUser);
+      userFilter.role = ROLES.USER;
+      userFilter.$or = [
+        { collectionId: { $in: permitted } },
+        { 'groupMemberships.collectionId': { $in: permitted } },
+      ];
+    }
+    const users = await User.find(userFilter)
+      .select('username email mobileNumber organizationId collectionId groupMemberships role status')
+      .populate('collectionId', 'name')
+      .populate('groupMemberships.collectionId', 'name')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const unifiedRows = [
+      ...groups.map((g) => ({
+        recordType: 'group',
+        organizationCode: orgCodeMap.get(String(g.organizationId)) || '',
+        groupName: g.name,
+        groupType: g.type,
+        emergencyCallNumber: g.emergencyCallNumber || '',
+        fullName: '',
+        username: '',
+        email: '',
+        mobileNumber: '',
+        role: '',
+        isWelfareCheckGroup: g.isWelfareCheckGroup ? 'true' : 'false',
+        welfareReminderTime: g.welfareSchedule?.reminderTime || '',
+        welfareTimezone: g.welfareSchedule?.timezone || '',
+      })),
+      ...users.map((u) => {
+        const names = new Set();
+        if (u.collectionId?.name) names.add(u.collectionId.name);
+        if (Array.isArray(u.groupMemberships)) {
+          for (const m of u.groupMemberships) {
+            if (m?.collectionId?.name) names.add(m.collectionId.name);
+          }
+        }
+        return {
+          recordType: u.role === ROLES.PEOPLE_LEADER ? 'people_leader' : 'user',
+          organizationCode: orgCodeMap.get(String(u.organizationId)) || '',
+          groupName: Array.from(names).join(', '),
+          groupType: '',
+          emergencyCallNumber: '',
+          fullName: u.username || '',
+          username: u.username || '',
+          email: u.email || '',
+          mobileNumber: u.mobileNumber || '',
+          role: u.role,
+          isWelfareCheckGroup: '',
+          welfareReminderTime: '',
+          welfareTimezone: '',
+        };
+      }),
+    ];
+
+    return buildWorkbookBuffer([
+      {
+        name: 'unified',
+        columns: ENTITY_SCHEMAS.unified.columns,
+        rows: unifiedRows,
+      },
+    ]);
+  }
 
   if (entity === EXCEL_ENTITIES.GROUPS) {
     const filter = { ...orgFilter, pendingDeletion: { $ne: true } };
@@ -303,7 +416,132 @@ async function evaluateImportRows(entity, fileBuffer, reqUser, options = {}) {
     let resolvedPayload = null;
     let status = 'valid';
 
-    if (entity === EXCEL_ENTITIES.ORGANIZATIONS) {
+    if (entity === EXCEL_ENTITIES.UNIFIED) {
+      const recordTypeRaw = String(data.recordType || '').trim().toLowerCase().replace(/\s+/g, '_');
+      const orgCode = String(data.organizationCode || '').trim().toUpperCase();
+      let targetOrg = orgCode ? orgByCode.get(orgCode) : defaultOrg;
+      if (defaultOrg && orgCode && orgCode !== String(defaultOrg.code).toUpperCase()) {
+        errors.push('Selected organization scope does not allow importing records into another organization');
+      } else if (defaultOrg && !orgCode) {
+        targetOrg = defaultOrg;
+      }
+
+      if (recordTypeRaw === 'organization') {
+        if (targetOrg) {
+          errors.push(`Organization "${targetOrg.name}" already exists`);
+          status = 'skipped';
+        } else {
+          errors.push('Create new organizations manually first before importing records');
+        }
+        resolvedPayload = { recordType: 'organization' };
+      } else if (recordTypeRaw === 'group') {
+        if (reqUser.role === ROLES.PEOPLE_LEADER) {
+          errors.push('People Leaders cannot import Groups');
+        }
+        const name = String(data.groupName || data.name || '').trim();
+        const type = String(data.groupType || 'workers').trim();
+        const emergencyCallNumber = String(data.emergencyCallNumber || '').trim();
+        if (!name) errors.push('groupName is required');
+        if (!Object.values(COLLECTION_TYPES).includes(type)) {
+          errors.push(`groupType must be one of: ${Object.values(COLLECTION_TYPES).join(', ')}`);
+        }
+        if (!emergencyCallNumber) errors.push('emergencyCallNumber is required');
+        if (!targetOrg) errors.push('Target organization not found (provide valid organizationCode)');
+
+        const dedupeKey = targetOrg ? `group:${targetOrg._id}:${name.toLowerCase()}` : `group:${name.toLowerCase()}`;
+        if (seenKeys.has(dedupeKey)) {
+          errors.push(`Duplicate group "${name}" in uploaded file`);
+          status = 'skipped';
+        } else if (
+          targetOrg
+          && collections.some((c) => String(c.organizationId) === String(targetOrg._id) && c.name.toLowerCase() === name.toLowerCase())
+        ) {
+          errors.push(`Group "${name}" already exists in ${targetOrg.name}`);
+          status = 'skipped';
+        }
+        seenKeys.add(dedupeKey);
+        resolvedPayload = {
+          recordType: 'group',
+          name,
+          type,
+          emergencyCallNumber,
+          organizationId: targetOrg ? String(targetOrg._id) : null,
+          isWelfareCheckGroup: String(data.isWelfareCheckGroup || '').toLowerCase() === 'true',
+          welfareSchedule: {
+            enabled: Boolean(data.welfareReminderTime),
+            reminderTime: data.welfareReminderTime || '',
+            timezone: data.welfareTimezone || targetOrg?.timezone || 'Australia/Melbourne',
+          },
+        };
+      } else if (recordTypeRaw === 'user' || recordTypeRaw === 'people_leader') {
+        const email = String(data.email || '').trim().toLowerCase();
+        const fullName = String(data.fullName || data.username || '').trim();
+        const mobileNumber = String(data.mobileNumber || '').trim();
+        const intendedRole = recordTypeRaw === 'people_leader' || String(data.role || '').trim().toLowerCase() === 'people leader'
+          ? ROLES.PEOPLE_LEADER
+          : ROLES.USER;
+        if (reqUser.role === ROLES.PEOPLE_LEADER && intendedRole !== ROLES.USER) {
+          errors.push('People Leaders can only import User records');
+        }
+        if (!email || !email.includes('@')) errors.push('Valid email is required');
+        if (!fullName) errors.push('fullName is required');
+        if (!mobileNumber) errors.push('mobileNumber is required');
+        if (!targetOrg) errors.push('Target organization not found (provide valid organizationCode)');
+
+        const rawGroupNames = String(data.groupName || data.groupNames || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const resolvedGroupIds = [];
+        if (targetOrg && rawGroupNames.length > 0) {
+          for (const gName of rawGroupNames) {
+            const match = collections.find(
+              (c) => String(c.organizationId) === String(targetOrg._id) && c.name.toLowerCase() === gName.toLowerCase()
+            );
+            if (!match) {
+              errors.push(`Group "${gName}" does not exist in ${targetOrg.name}`);
+            } else {
+              if (permittedLeaderGroupIds && !permittedLeaderGroupIds.includes(String(match._id))) {
+                errors.push(`You are not authorized to assign group "${gName}"`);
+              }
+              resolvedGroupIds.push(String(match._id));
+            }
+          }
+        }
+        if (email && seenKeys.has(`user:${email}`)) {
+          errors.push(`Duplicate email "${email}" in uploaded file`);
+          status = 'skipped';
+        } else if (email) {
+          const existingUser = await User.findOne({ email, deletedAt: null }).lean();
+          if (existingUser) {
+            errors.push(`User "${email}" already exists`);
+            status = 'skipped';
+          } else {
+            const existingInv = await Invitation.findOne({
+              email,
+              status: INVITATION_STATUS.PENDING,
+              expiresAt: { $gt: new Date() },
+            }).lean();
+            if (existingInv) {
+              errors.push(`Pending invitation already exists for "${email}"`);
+              status = 'skipped';
+            }
+          }
+        }
+        if (email) seenKeys.add(`user:${email}`);
+        resolvedPayload = {
+          recordType: recordTypeRaw,
+          organizationId: targetOrg ? String(targetOrg._id) : null,
+          email,
+          fullName,
+          mobileNumber,
+          intendedRole,
+          groupIds: resolvedGroupIds,
+        };
+      } else {
+        errors.push(`Unsupported recordType "${data.recordType || ''}". Use group, user, or people_leader.`);
+      }
+    } else if (entity === EXCEL_ENTITIES.ORGANIZATIONS) {
       const name = String(data.name || '').trim();
       const code = String(data.code || '').trim().toUpperCase();
       const orgStatus = String(data.status || ORGANIZATION_STATUS.ACTIVE).trim().toLowerCase();
@@ -501,7 +739,19 @@ async function commitImport(entity, fileBuffer, reqUser, options = {}) {
     }
 
     try {
-      if (entity === EXCEL_ENTITIES.ORGANIZATIONS) {
+      if (entity === EXCEL_ENTITIES.UNIFIED) {
+        if (row.payload?.recordType === 'group') {
+          const { recordType: _rt, ...groupPayload } = row.payload;
+          const created = await Collection.create(groupPayload);
+          createdCount += 1;
+          finalRows.push({ ...row, status: 'created', createdId: String(created._id) });
+        } else {
+          const { recordType: _rt, ...invitePayload } = row.payload;
+          const { invitation } = await invitationService.createInvitation(invitePayload, reqUser);
+          createdCount += 1;
+          finalRows.push({ ...row, status: 'created', createdId: invitation.id });
+        }
+      } else if (entity === EXCEL_ENTITIES.ORGANIZATIONS) {
         const created = await Organization.create({
           ...row.payload,
           createdBy: reqUser._id,

@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 const User = require('./user.model');
 const Collection = require('../collections/collection.model');
+const PushToken = require('../notifications/pushToken.model');
+const auditService = require('../audit/audit.service');
+const wsHub = require('../../services/realtime/wsHub');
 const ApiError = require('../../utils/ApiError');
 const { resolveTenantScope, buildOrganizationFilter } = require('../../utils/tenantScope');
 const { ROLES } = require('../../constants/roles');
@@ -447,19 +450,51 @@ async function getCredentials(id) {
   return { username: user.username, password };
 }
 
-async function setStatus(id, status) {
+async function setStatus(id, status, actorUser = null) {
   const user = await getUserById(id);
   user.status = status;
+  if (status === USER_STATUS.INACTIVE) {
+    user.deactivatedByRole = actorUser?.role === ROLES.ADMIN
+      ? 'Super Admin'
+      : actorUser?.role === ROLES.PEOPLE_LEADER
+        ? 'People Leader'
+        : 'Administrator';
+    user.deactivatedAt = new Date();
+  } else {
+    user.deactivatedByRole = null;
+    user.deactivatedAt = null;
+  }
   await user.save();
+
+  if (status === USER_STATUS.INACTIVE) {
+    await PushToken.deleteMany({ userId: user._id }).catch(() => {});
+    wsHub.disconnectUserClients(user._id, 'Account deactivated');
+  }
+
+  if (actorUser?._id) {
+    await auditService.recordAuditEvent({
+      actorId: actorUser._id,
+      actorRole: actorUser.role,
+      organizationId: user.organizationId || null,
+      action: status === USER_STATUS.INACTIVE ? 'user.deactivate' : 'user.activate',
+      targetResource: 'User',
+      targetId: user._id,
+      outcome: 'success',
+      metadata: {
+        status,
+        deactivatedByRole: user.deactivatedByRole || null,
+      },
+    }).catch(() => {});
+  }
   return user;
 }
 
-function activateUser(id) {
-  return setStatus(id, USER_STATUS.ACTIVE);
+function activateUser(id, actorUser = null) {
+  return setStatus(id, USER_STATUS.ACTIVE, actorUser);
 }
 
-function deactivateUser(id) {
-  return setStatus(id, USER_STATUS.INACTIVE);
+function deactivateUser(id, actorUser = null) {
+  return setStatus(id, USER_STATUS.INACTIVE, actorUser);
 }
 
 /**

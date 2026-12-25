@@ -34,6 +34,11 @@ router.post('/:id/token', videoCallLimiter, callIdParam, validateRequest, videoC
 router.post('/:id/sim-fallback', simFallbackValidation, validateRequest, videoCallController.confirmSimFallback);
 
 router.patch(
+  '/organization-toggle',
+  authorize(ROLES.ADMIN),
+  videoCallController.toggleOrganizationVideoCalling
+);
+router.patch(
   '/groups/:groupId/settings',
   authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER),
   updateGroupSettingsValidation,

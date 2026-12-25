@@ -426,4 +426,36 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
       .set('Authorization', `Bearer ${userAToken}`);
     expect(downloadRes.status).toBe(200);
   });
+
+  test('reports mixed feature status across business orgs (excluding Enforix) and supports bulk Location Tracking toggle', async () => {
+    await Organization.create({
+      name: 'Enforix',
+      code: 'ENFORIX',
+      status: 'active',
+      features: { locationTracking: { enabled: false }, videoCalling: { enabled: false } },
+    });
+
+    await request(app)
+      .patch(`/api/organizations/${orgA.id}/features`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ locationTracking: false });
+
+    const statusRes = await request(app)
+      .get('/api/organizations/feature-status')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.data.totalOrgs).toBe(2);
+    expect(statusRes.body.data.locationTracking.mixed).toBe(true);
+    expect(statusRes.body.data.locationTracking.enabledCount).toBe(1);
+    expect(statusRes.body.data.locationTracking.disabledCount).toBe(1);
+
+    const bulkRes = await request(app)
+      .patch('/api/organizations/features/bulk')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ allOrganizations: true, locationTracking: true });
+    expect(bulkRes.status).toBe(200);
+    expect(bulkRes.body.data.updatedCount).toBe(2);
+    expect(bulkRes.body.data.locationTracking.mixed).toBe(false);
+    expect(bulkRes.body.data.locationTracking.enabled).toBe(true);
+  });
 });

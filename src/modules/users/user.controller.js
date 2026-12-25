@@ -97,12 +97,12 @@ const getCredentials = asyncHandler(async (req, res) => {
 });
 
 const activateUser = asyncHandler(async (req, res) => {
-  const user = await userService.activateUser(req.params.id);
+  const user = await userService.activateUser(req.params.id, req.user);
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'User activated', data: { user } });
 });
 
 const deactivateUser = asyncHandler(async (req, res) => {
-  const user = await userService.deactivateUser(req.params.id);
+  const user = await userService.deactivateUser(req.params.id, req.user);
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'User deactivated', data: { user } });
 });
 

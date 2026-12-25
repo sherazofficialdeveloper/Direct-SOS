@@ -365,18 +365,26 @@ async function resendAllPendingInvitations(query = {}, reqUser) {
   const scope = resolveTenantScope(reqUser, query.organizationId);
   const filter = {
     ...buildOrganizationFilter(scope),
-    status: INVITATION_STATUS.PENDING,
-    expiresAt: { $gt: new Date() },
+    status: { $in: [INVITATION_STATUS.PENDING, INVITATION_STATUS.EXPIRED] },
   };
   if (reqUser.role === ROLES.PEOPLE_LEADER) {
     filter.intendedRole = ROLES.USER;
     filter.createdBy = reqUser._id;
   }
 
-  const pending = await Invitation.find(filter).limit(100);
-  const results = { total: pending.length, resent: 0, failed: 0 };
-  for (const inv of pending) {
+  const eligible = await Invitation.find(filter).limit(100);
+  const results = { total: eligible.length, resent: 0, skipped: 0, failed: 0 };
+  for (const inv of eligible) {
     try {
+      const existingActive = await User.findOne({
+        email: inv.email,
+        status: USER_STATUS.ACTIVE,
+        deletedAt: null,
+      }).lean();
+      if (existingActive) {
+        results.skipped += 1;
+        continue;
+      }
       await resendInvitation(inv._id, reqUser);
       results.resent += 1;
     } catch {

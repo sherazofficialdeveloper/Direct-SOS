@@ -872,9 +872,24 @@ async function getVideoCallConfig(query = {}, reqUser) {
     }));
   }
 
+  const businessOrgs = scopeOrgId
+    ? orgs
+    : orgs.filter((o) => !/^enforix$/i.test(String(o.name || '')) && !/^enforix$/i.test(String(o.code || '')));
+  const enabledCount = businessOrgs.filter((o) => Boolean(o.features?.videoCalling?.enabled)).length;
+  const disabledCount = businessOrgs.length - enabledCount;
+  const organizationFeature = {
+    totalOrgs: businessOrgs.length,
+    enabledCount,
+    disabledCount,
+    mixed: enabledCount > 0 && disabledCount > 0,
+    enabled: businessOrgs.length > 0 && enabledCount === businessOrgs.length,
+    allOrganizations: !scopeOrgId,
+  };
+
   return {
     agora: agoraTokenService.getPublicConfig(),
-    organizations: orgs.map((o) => ({
+    organizationFeature,
+    organizations: businessOrgs.map((o) => ({
       id: String(o._id),
       name: o.name,
       code: o.code,
@@ -1076,6 +1091,60 @@ async function listVideoCallHistory(query = {}, reqUser) {
   };
 }
 
+async function toggleOrganizationVideoCalling(payload = {}, reqUser) {
+  if (reqUser.role !== ROLES.ADMIN) {
+    throw ApiError.forbidden('Only Super Admin can toggle organization video calling');
+  }
+  if (typeof payload.enabled !== 'boolean') {
+    throw ApiError.badRequest('enabled must be a boolean');
+  }
+
+  const enforixFilter = {
+    name: { $not: /^enforix$/i },
+    code: { $not: /^enforix$/i },
+  };
+  let targetFilter = { ...enforixFilter };
+  if (!payload.allOrganizations) {
+    if (!payload.organizationId || !mongoose.Types.ObjectId.isValid(payload.organizationId)) {
+      throw ApiError.badRequest('Valid organizationId is required when allOrganizations is false');
+    }
+    targetFilter._id = new mongoose.Types.ObjectId(payload.organizationId);
+  }
+
+  const orgs = await Organization.find(targetFilter).select('_id name code status features').lean();
+  if (!payload.allOrganizations && orgs.length === 0) {
+    throw ApiError.notFound('Organization not found');
+  }
+
+  await Organization.updateMany(targetFilter, {
+    $set: {
+      'features.videoCalling.enabled': payload.enabled,
+      updatedBy: reqUser._id,
+    },
+  });
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: payload.allOrganizations ? null : payload.organizationId,
+    action: 'video_call.organization_toggle',
+    targetResource: 'Organization',
+    targetId: payload.allOrganizations ? null : payload.organizationId,
+    outcome: 'success',
+    metadata: {
+      enabled: payload.enabled,
+      allOrganizations: Boolean(payload.allOrganizations),
+      affectedCount: orgs.length,
+    },
+  });
+
+  return {
+    enabled: payload.enabled,
+    allOrganizations: Boolean(payload.allOrganizations),
+    updatedCount: orgs.length,
+  };
+}
+
 module.exports = {
   JOB_TYPE_RING_TIMEOUT,
   RING_TIMEOUT_MS,
@@ -1088,6 +1157,7 @@ module.exports = {
   refreshVideoCallToken,
   confirmSimFallback,
   getVideoCallConfig,
+  toggleOrganizationVideoCalling,
   updateGroupVideoCallSettings,
   updateIndividualUserPermissions,
   updateMyVideoCallPreference,

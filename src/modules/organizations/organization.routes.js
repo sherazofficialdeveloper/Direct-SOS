@@ -10,15 +10,19 @@ const {
   updateOrganizationValidation,
   updateOrganizationStatusValidation,
   updateOrganizationFeaturesValidation,
+  bulkUpdateOrganizationFeaturesValidation,
 } = require('./organization.validation');
 
 const router = express.Router();
 
 router.get('/public', organizationController.listPublicOrganizations);
+router.get('/lookup', organizationController.lookupPublicOrganization);
 
 router.use(authenticate);
 
 router.get('/mine', organizationController.getMyOrganization);
+router.get('/feature-status', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), organizationController.getOrganizationFeatureStatus);
+router.patch('/features/bulk', authorize(ROLES.ADMIN), bulkUpdateOrganizationFeaturesValidation, validateRequest, organizationController.bulkUpdateOrganizationFeatures);
 router.get('/unassigned-summary', authorize(ROLES.ADMIN), organizationController.getUnassignedSummary);
 router.get('/', authorize(ROLES.ADMIN), organizationController.listOrganizations);
 router.post('/', authorize(ROLES.ADMIN), createOrganizationValidation, validateRequest, organizationController.createOrganization);

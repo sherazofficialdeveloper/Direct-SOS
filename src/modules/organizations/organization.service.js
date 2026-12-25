@@ -24,8 +24,13 @@ const { USER_STATUS } = require('../../constants/sosConstants');
 const escapeRegex = require('../../utils/escapeRegex');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 
+const ENFORIX_EXCLUDE_FILTER = {
+  name: { $not: /^enforix$/i },
+  code: { $not: /^enforix$/i },
+};
+
 async function listPublicOrganizations() {
-  const items = await Organization.find({ status: ORGANIZATION_STATUS.ACTIVE })
+  const items = await Organization.find({ status: ORGANIZATION_STATUS.ACTIVE, ...ENFORIX_EXCLUDE_FILTER })
     .select('_id name code status')
     .sort({ name: 1 })
     .lean();
@@ -37,9 +42,43 @@ async function listPublicOrganizations() {
   }));
 }
 
+async function lookupPublicOrganization(rawName) {
+  const trimmed = String(rawName || '').trim().replace(/\s+/g, ' ');
+  if (!trimmed) {
+    throw ApiError.badRequest('Enter your organization name.');
+  }
+  if (/^enforix$/i.test(trimmed)) {
+    throw ApiError.notFound('Organization not found');
+  }
+  const exactRegex = new RegExp(`^${escapeRegex(trimmed)}$`, 'i');
+  const matches = await Organization.find({ name: exactRegex })
+    .select('_id name code status')
+    .lean();
+
+  if (!matches.length) {
+    throw ApiError.notFound('Organization not found');
+  }
+
+  const activeMatches = matches.filter((item) => item.status === ORGANIZATION_STATUS.ACTIVE);
+  if (activeMatches.length > 1) {
+    throw ApiError.conflict('Multiple organizations match that name. Contact your administrator.');
+  }
+  if (activeMatches.length === 0) {
+    throw ApiError.forbidden('This organization is currently inactive. Contact your administrator.');
+  }
+
+  const org = activeMatches[0];
+  return {
+    id: String(org._id),
+    name: org.name,
+    code: org.code,
+    status: org.status,
+  };
+}
+
 async function listOrganizations(query = {}) {
   const { page, limit, skip } = parsePagination(query, { defaultLimit: 50, maxLimit: 100 });
-  const filter = {};
+  const filter = { ...ENFORIX_EXCLUDE_FILTER };
   if (query.status && Object.values(ORGANIZATION_STATUS).includes(query.status)) {
     filter.status = query.status;
   }
@@ -350,6 +389,117 @@ async function updateOrganizationFeatures(id, payload, reqUser) {
   return org;
 }
 
+async function getOrganizationFeatureStatus(query = {}, reqUser) {
+  let targetFilter = { ...ENFORIX_EXCLUDE_FILTER };
+  if (reqUser.role !== ROLES.ADMIN) {
+    if (!reqUser.organizationId) {
+      throw ApiError.forbidden('Organization assignment is required');
+    }
+    targetFilter = { _id: new mongoose.Types.ObjectId(reqUser.organizationId) };
+  } else if (query.organizationId) {
+    if (!mongoose.Types.ObjectId.isValid(query.organizationId)) {
+      throw ApiError.badRequest('Invalid organizationId');
+    }
+    targetFilter = { _id: new mongoose.Types.ObjectId(query.organizationId) };
+  }
+
+  const orgs = await Organization.find(targetFilter).select('_id name code status features').lean();
+  if (query.organizationId && orgs.length === 0) {
+    throw ApiError.notFound('Organization not found');
+  }
+
+  const totalOrgs = orgs.length;
+  const locationEnabledCount = orgs.filter((o) => o.features?.locationTracking?.enabled !== false).length;
+  const locationDisabledCount = totalOrgs - locationEnabledCount;
+  const videoEnabledCount = orgs.filter((o) => Boolean(o.features?.videoCalling?.enabled)).length;
+  const videoDisabledCount = totalOrgs - videoEnabledCount;
+
+  return {
+    totalOrgs,
+    allOrganizations: reqUser.role === ROLES.ADMIN && !query.organizationId,
+    locationTracking: {
+      totalOrgs,
+      enabledCount: locationEnabledCount,
+      disabledCount: locationDisabledCount,
+      mixed: locationEnabledCount > 0 && locationDisabledCount > 0,
+      enabled: totalOrgs > 0 && locationEnabledCount === totalOrgs,
+    },
+    videoCalling: {
+      totalOrgs,
+      enabledCount: videoEnabledCount,
+      disabledCount: videoDisabledCount,
+      mixed: videoEnabledCount > 0 && videoDisabledCount > 0,
+      enabled: totalOrgs > 0 && videoEnabledCount === totalOrgs,
+    },
+  };
+}
+
+async function bulkUpdateOrganizationFeatures(payload = {}, reqUser) {
+  if (reqUser.role !== ROLES.ADMIN) {
+    throw ApiError.forbidden('Only Super Admin can update organization features');
+  }
+
+  const nextVideo = payload.videoCalling !== undefined ? Boolean(payload.videoCalling) : undefined;
+  const nextLocation = payload.locationTracking !== undefined ? Boolean(payload.locationTracking) : undefined;
+  if (nextVideo === undefined && nextLocation === undefined) {
+    throw ApiError.badRequest('Specify at least one organization feature toggle (videoCalling or locationTracking)');
+  }
+
+  const allOrganizations = Boolean(payload.allOrganizations);
+  let targetFilter = { ...ENFORIX_EXCLUDE_FILTER };
+  if (!allOrganizations) {
+    if (!payload.organizationId || !mongoose.Types.ObjectId.isValid(payload.organizationId)) {
+      throw ApiError.badRequest('Valid organizationId is required when allOrganizations is false');
+    }
+    targetFilter._id = new mongoose.Types.ObjectId(payload.organizationId);
+  }
+
+  const orgs = await Organization.find(targetFilter).select('_id name code status features').lean();
+  if (!allOrganizations && orgs.length === 0) {
+    throw ApiError.notFound('Organization not found');
+  }
+
+  const updateFields = { updatedBy: reqUser._id };
+  if (nextVideo !== undefined) updateFields['features.videoCalling.enabled'] = nextVideo;
+  if (nextLocation !== undefined) updateFields['features.locationTracking.enabled'] = nextLocation;
+
+  await Organization.updateMany(targetFilter, { $set: updateFields });
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: allOrganizations ? null : payload.organizationId,
+    action: 'organization.features.bulk_update',
+    targetResource: 'Organization',
+    targetId: allOrganizations ? null : payload.organizationId,
+    outcome: 'success',
+    metadata: {
+      allOrganizations,
+      affectedCount: orgs.length,
+      videoCalling: nextVideo,
+      locationTracking: nextLocation,
+    },
+  });
+
+  if (nextLocation === true) {
+    const newlyEnabledOrgs = orgs.filter((o) => o.features?.locationTracking?.enabled === false);
+    for (const org of newlyEnabledOrgs) {
+      await notifyLocationTrackingEnabled(org);
+    }
+  }
+
+  const statusSummary = await getOrganizationFeatureStatus(
+    allOrganizations ? {} : { organizationId: payload.organizationId },
+    reqUser
+  );
+
+  return {
+    updatedCount: orgs.length,
+    allOrganizations,
+    ...statusSummary,
+  };
+}
+
 async function getUnassignedRecordsSummary() {
   const unassignedFilter = { $or: [{ organizationId: null }, { organizationId: { $exists: false } }] };
   const [
@@ -398,12 +548,15 @@ async function getUnassignedRecordsSummary() {
 
 module.exports = {
   listPublicOrganizations,
+  lookupPublicOrganization,
   listOrganizations,
   getOrganizationById,
   createOrganization,
   updateOrganization,
   setOrganizationStatus,
   updateOrganizationFeatures,
+  getOrganizationFeatureStatus,
+  bulkUpdateOrganizationFeatures,
   getUnassignedRecordsSummary,
 };
 

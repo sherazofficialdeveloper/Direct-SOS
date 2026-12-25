@@ -13,6 +13,15 @@ const listPublicOrganizations = asyncHandler(async (req, res) => {
   });
 });
 
+const lookupPublicOrganization = asyncHandler(async (req, res) => {
+  const organization = await organizationService.lookupPublicOrganization(req.query?.name);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Organization verified',
+    data: { organization },
+  });
+});
+
 const listOrganizations = asyncHandler(async (req, res) => {
   const data = await organizationService.listOrganizations(req.query);
   ApiResponse.send(res, {
@@ -86,6 +95,24 @@ const updateOrganizationFeatures = asyncHandler(async (req, res) => {
   });
 });
 
+const getOrganizationFeatureStatus = asyncHandler(async (req, res) => {
+  const status = await organizationService.getOrganizationFeatureStatus(req.query || {}, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Organization feature status retrieved',
+    data: status,
+  });
+});
+
+const bulkUpdateOrganizationFeatures = asyncHandler(async (req, res) => {
+  const result = await organizationService.bulkUpdateOrganizationFeatures(req.body || {}, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Organization features updated',
+    data: result,
+  });
+});
+
 const getUnassignedSummary = asyncHandler(async (req, res) => {
   const summary = await organizationService.getUnassignedRecordsSummary();
   ApiResponse.send(res, {
@@ -97,6 +124,7 @@ const getUnassignedSummary = asyncHandler(async (req, res) => {
 
 module.exports = {
   listPublicOrganizations,
+  lookupPublicOrganization,
   listOrganizations,
   getMyOrganization,
   getOrganization,
@@ -104,6 +132,8 @@ module.exports = {
   updateOrganization,
   setOrganizationStatus,
   updateOrganizationFeatures,
+  getOrganizationFeatureStatus,
+  bulkUpdateOrganizationFeatures,
   getUnassignedSummary,
 };
 

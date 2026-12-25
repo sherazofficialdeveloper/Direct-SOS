@@ -47,7 +47,10 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
   }
 
   if (user.status !== USER_STATUS.ACTIVE) {
-    throw ApiError.forbidden('This account is inactive. Contact your administrator.');
+    const actorMsg = user.deactivatedByRole
+      ? `Your account was deactivated by ${user.deactivatedByRole}. Contact your administrator.`
+      : 'This account is inactive. Contact your administrator.';
+    throw ApiError.forbidden(actorMsg);
   }
 
   if (selectedRole) {
@@ -59,12 +62,12 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
         ? 'Admin'
         : user.role === ROLES.PEOPLE_LEADER
           ? 'People Leader'
-          : 'Officer';
+          : 'User';
       const selectedLabel = normalizedRequestedRole === ROLES.ADMIN
         ? 'Admin'
         : normalizedRequestedRole === ROLES.PEOPLE_LEADER
           ? 'People Leader'
-          : 'Officer';
+          : 'User';
       throw ApiError.forbidden(
         `Role mismatch for the selected sign-in mode: this account is registered as ${actualLabel}, not ${selectedLabel}. Please switch to the ${actualLabel} tab.`
       );

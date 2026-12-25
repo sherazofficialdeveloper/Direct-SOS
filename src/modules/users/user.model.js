@@ -95,6 +95,14 @@ const userSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    deactivatedByRole: {
+      type: String,
+      default: null,
+    },
+    deactivatedAt: {
+      type: Date,
+      default: null,
+    },
     emergencyMessage: {
       type: String,
       trim: true,

@@ -134,14 +134,31 @@ describe('Phase 1 Backend Hardening: Public Orgs, Strict Role Login, Org Deactiv
     });
   });
 
-  it('enforces strict role-tab matching on login (Officer vs People Leader)', async () => {
+  it('GET /api/organizations/lookup resolves active orgs case/whitespace-insensitively and rejects missing or inactive orgs', async () => {
+    const okRes = await request(app).get('/api/organizations/lookup').query({ name: '  active   org  ' });
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.data.organization).toEqual({
+      id: orgActive.id,
+      name: 'Active Org',
+      code: 'ACTORG',
+      status: 'active',
+    });
+
+    const inactiveRes = await request(app).get('/api/organizations/lookup').query({ name: 'Inactive Org' });
+    expect(inactiveRes.status).toBe(403);
+
+    const missingRes = await request(app).get('/api/organizations/lookup').query({ name: 'Does Not Exist' });
+    expect(missingRes.status).toBe(404);
+  });
+
+  it('enforces strict role-tab matching on login (User vs People Leader)', async () => {
     const wrongLeaderTab = await request(app).post('/api/auth/login').send({
       identifier: 'p1_officer@example.com',
       password: 'StrongPass123!',
       role: ROLES.PEOPLE_LEADER,
     });
     expect(wrongLeaderTab.status).toBe(403);
-    expect(wrongLeaderTab.body.message).toMatch(/Officer/i);
+    expect(wrongLeaderTab.body.message).toMatch(/User/i);
 
     const wrongOfficerTab = await request(app).post('/api/auth/login').send({
       identifier: 'p1_leader@example.com',

@@ -141,6 +141,23 @@ function disconnectOrganizationClients(organizationId, reason = 'Organization de
   return closedCount;
 }
 
+function disconnectUserClients(userId, reason = 'Account deactivated') {
+  if (!wss || !userId) return 0;
+  const targetUserId = String(userId);
+  let closedCount = 0;
+  for (const client of wss.clients) {
+    if (String(client.clientContext?.userId || '') === targetUserId) {
+      try {
+        client.close(4003, reason);
+        closedCount += 1;
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  return closedCount;
+}
+
 function closeWebSocketServer() {
   if (!wss) return;
   for (const client of wss.clients) {
@@ -162,6 +179,7 @@ module.exports = {
   attachWebSocketServer,
   broadcastEvent,
   disconnectOrganizationClients,
+  disconnectUserClients,
   closeWebSocketServer,
 };
 

@@ -62,11 +62,19 @@ const updateOrganizationFeaturesValidation = [
   body('features.locationTracking.enabled').optional().isBoolean(),
 ];
 
+const bulkUpdateOrganizationFeaturesValidation = [
+  body('allOrganizations').optional().isBoolean(),
+  body('organizationId').optional({ values: 'falsy' }).isMongoId().withMessage('Invalid organizationId'),
+  body('videoCalling').optional().isBoolean(),
+  body('locationTracking').optional().isBoolean(),
+];
+
 module.exports = {
   orgIdParamValidation,
   createOrganizationValidation,
   updateOrganizationValidation,
   updateOrganizationStatusValidation,
   updateOrganizationFeaturesValidation,
+  bulkUpdateOrganizationFeaturesValidation,
 };
 
