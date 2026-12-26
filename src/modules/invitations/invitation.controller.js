@@ -116,13 +116,14 @@ const landingPage = asyncHandler(async (req, res) => {
     ${errorMsg
       ? `<p style="color:#B91C1C;"><strong>${escapeHtml(errorMsg)}</strong></p>`
       : `<p>Organization: <strong>${escapeHtml(info.organizationName)}</strong><br/>Role: <strong>${escapeHtml(info.intendedRole)}</strong></p>
-         <p>User accounts must be activated inside the Direct SOS mobile app. No website password creation is permitted for Users.</p>
+         <p><strong>Direct SOS is not installed or could not be opened automatically on this device.</strong></p>
+         <p>Please install the Direct SOS mobile app first, then open the invitation link again to activate your account.</p>
          <p>
            <a class="btn" href="${escapeHtml(deepLink)}">Open Direct SOS App</a>
-           <a class="btn btn-sec" href="${escapeHtml(env.appLinks.playStoreUrl)}">Google Play</a>
-           <a class="btn btn-sec" href="${escapeHtml(env.appLinks.appStoreUrl)}">App Store</a>
+           <a class="btn btn-sec" href="${escapeHtml(env.appLinks.playStoreUrl)}">Install on Google Play</a>
+           <a class="btn btn-sec" href="${escapeHtml(env.appLinks.appStoreUrl)}">Install on App Store</a>
          </p>
-         <p style="font-size:13px;color:#52525B;">If you just installed the app, open the invitation link in your email again.</p>`}
+         <p style="font-size:13px;color:#52525B;">After installing Direct SOS, tap "Open Direct SOS App" or re-open this invitation link from your email.</p>`}
   </div>
 </body>
 </html>`;

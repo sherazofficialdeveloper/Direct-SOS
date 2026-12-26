@@ -57,6 +57,31 @@ if (env.nodeEnv !== 'test') {
   app.use(requestLogger);
 }
 
+// --- Android Digital Asset Links & Public Invitation / Reset Web Routes ---
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  res.json([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: 'com.directsos.app',
+        sha256_cert_fingerprints: [
+          '34:A1:FD:9C:68:E9:2E:15:6E:D0:DE:8D:56:70:4F:5C:1C:ED:63:F7:FC:CD:EB:CB:C4:27:87:35:61:72:2F:98',
+        ],
+      },
+    },
+  ]);
+});
+
+const invitationController = require('./modules/invitations/invitation.controller');
+app.get('/invite', invitationController.landingPage);
+
+const resetPasswordPagePath = path.join(__dirname, 'public/reset-password');
+app.get('/reset-password', (req, res) => {
+  res.sendFile(path.join(resetPasswordPagePath, 'index.html'));
+});
+app.use('/reset-password', express.static(resetPasswordPagePath));
+
 // --- Public emergency webpage ---
 // Deliberately separate from "/api": this serves the static HTML/CSS/JS
 // shell for the public emergency link (EMERGENCY_LINK_BASE_URL points

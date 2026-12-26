@@ -124,8 +124,8 @@ const env = {
   },
 
   appLinks: {
-    universalBaseUrl: process.env.APP_UNIVERSAL_LINK_BASE_URL || 'https://app.directsos.com',
-    webPortalUrl: process.env.WEB_PORTAL_URL || 'https://portal.directsos.com',
+    universalBaseUrl: process.env.APP_UNIVERSAL_LINK_BASE_URL || 'https://snowy-mediumslateblue-tiger-34.hostingersite.com',
+    webPortalUrl: process.env.WEB_PORTAL_URL || 'https://snowy-mediumslateblue-tiger-34.hostingersite.com',
     playStoreUrl: process.env.PLAY_STORE_URL || 'https://play.google.com/store/apps/details?id=com.directsos.app',
     appStoreUrl: process.env.APP_STORE_URL || 'https://apps.apple.com/app/direct-sos',
     androidPackage: 'com.directsos.app',

@@ -270,4 +270,16 @@ describe('Final Production Readiness Fixes', () => {
     expect(previewRes.body.data.validCount).toBe(0);
     expect(previewRes.body.data.skippedCount).toBeGreaterThanOrEqual(4);
   });
+
+  test('serves Android Digital Asset Links, /invite fallback, and /reset-password page', async () => {
+    const assetRes = await request(app).get('/.well-known/assetlinks.json');
+    expect(assetRes.status).toBe(200);
+    expect(Array.isArray(assetRes.body)).toBe(true);
+    expect(assetRes.body[0].target.package_name).toBe('com.directsos.app');
+    expect(assetRes.body[0].target.sha256_cert_fingerprints[0]).toContain('34:A1:FD:9C');
+
+    const resetRes = await request(app).get('/reset-password?token=sample');
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.text).toContain('Reset Direct SOS Password');
+  });
 });

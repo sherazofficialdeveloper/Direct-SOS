@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Direct SOS — Reset Password</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F4F4F5;color:#18181B;margin:0;padding:24px;}
+    .card{max-width:460px;margin:28px auto;background:#fff;border-radius:14px;padding:24px;box-shadow:0 4px 16px rgba(0,0,0,.08);}
+    h2{color:#E4002B;margin:0 0 8px;}
+    p{font-size:14px;color:#52525B;line-height:1.5;}
+    label{display:block;font-size:12px;font-weight:700;margin:14px 0 6px;color:#27272A;}
+    input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #D4D4D8;border-radius:10px;font-size:14px;}
+    button{width:100%;margin-top:16px;background:#E4002B;color:#fff;border:none;border-radius:10px;padding:12px 16px;font-size:14px;font-weight:700;cursor:pointer;}
+    button:disabled{opacity:.6;cursor:not-allowed;}
+    .msg{margin-top:14px;padding:10px 12px;border-radius:10px;font-size:13px;display:none;}
+    .msg.err{display:block;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;}
+    .msg.ok{display:block;background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;}
+    .app-link{display:inline-block;margin-top:14px;font-size:13px;color:#E4002B;font-weight:600;text-decoration:none;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Reset Direct SOS Password</h2>
+    <p>Choose a new password (minimum 8 characters) for your Direct SOS account.</p>
+    <form id="reset-form">
+      <label for="new-password">New Password</label>
+      <input id="new-password" type="password" minlength="8" maxlength="128" required placeholder="At least 8 characters" />
+      <label for="confirm-password">Confirm Password</label>
+      <input id="confirm-password" type="password" minlength="8" maxlength="128" required placeholder="Re-enter password" />
+      <button id="submit-btn" type="submit">Update Password</button>
+    </form>
+    <div id="status-msg" class="msg"></div>
+    <a id="open-app-link" class="app-link" href="directsos://reset-password">Open in Direct SOS App</a>
+  </div>
+  <script src="/reset-password/app.js"></script>
+</body>
+</html>
+
