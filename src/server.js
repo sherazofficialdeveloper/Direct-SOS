@@ -171,6 +171,7 @@ async function start() {
 
     logStartupMarker('DATABASE_INITIALIZATION_STARTED');
     await dbModule.connectDB();
+    await require('./modules/organizations/organization.service').ensureEnforixOrganization();
 
     warnIfProvidersUnconfigured(emailProvider, pushProvider);
 

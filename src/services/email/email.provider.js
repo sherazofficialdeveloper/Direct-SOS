@@ -34,9 +34,6 @@ function getHealthStatus() {
   if (!configured) {
     warnings.push(`Email provider (${provider}) is not configured in environment variables.`);
   }
-  if (provider === 'resend' && !env.email.resendWebhookSecret) {
-    warnings.push('RESEND_WEBHOOK_SECRET is not configured; delivery webhook confirmation is disabled.');
-  }
   return {
     provider,
     configured,

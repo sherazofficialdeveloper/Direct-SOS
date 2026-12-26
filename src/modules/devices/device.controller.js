@@ -49,6 +49,15 @@ const activateDevice = asyncHandler(async (req, res) => {
   });
 });
 
+const stayDevice = asyncHandler(async (req, res) => {
+  const device = await deviceService.markDeviceStay(req.params.id, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Device kept authorized (Stay)',
+    data: { device },
+  });
+});
+
 const getDeviceReports = asyncHandler(async (req, res) => {
   const result = await deviceService.getDeviceReports(req.query, req.user);
   ApiResponse.send(res, {
@@ -63,6 +72,7 @@ module.exports = {
   getDevice,
   blockDevice,
   activateDevice,
+  stayDevice,
   getDeviceReports,
 };
 

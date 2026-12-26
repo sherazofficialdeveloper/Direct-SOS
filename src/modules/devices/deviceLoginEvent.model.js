@@ -8,6 +8,7 @@ const DEVICE_EVENT_TYPES = Object.freeze({
   BLOCKED_LOGIN_ATTEMPT: 'blocked_login_attempt',
   DEVICE_BLOCKED: 'device_blocked',
   DEVICE_REACTIVATED: 'device_reactivated',
+  DEVICE_STAY_CONFIRMED: 'device_stay_confirmed',
   LOGOUT: 'logout',
 });
 

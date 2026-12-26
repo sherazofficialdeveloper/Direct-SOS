@@ -74,10 +74,18 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
     }
   }
 
-  const orgDoc = user.organizationId && typeof user.organizationId === 'object' ? user.organizationId : null;
-  const userOrgId = orgDoc?._id ? orgDoc._id.toString() : (user.organizationId ? user.organizationId.toString() : null);
+  let orgDoc = user.organizationId && typeof user.organizationId === 'object' ? user.organizationId : null;
+  let userOrgId = orgDoc?._id ? orgDoc._id.toString() : (user.organizationId ? user.organizationId.toString() : null);
 
-  if (user.role !== ROLES.ADMIN) {
+  if (user.role === ROLES.ADMIN) {
+    const { ensureEnforixOrganization } = require('../organizations/organization.service');
+    const enforix = await ensureEnforixOrganization();
+    if (enforix && (!userOrgId || userOrgId !== String(enforix._id))) {
+      await User.updateOne({ _id: user._id }, { $set: { organizationId: enforix._id } });
+      orgDoc = enforix;
+      userOrgId = String(enforix._id);
+    }
+  } else {
     if (orgDoc && orgDoc.status !== ORGANIZATION_STATUS.ACTIVE) {
       throw ApiError.forbidden('This organization is currently inactive.');
     }
@@ -87,10 +95,10 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
 
     if (reqOrgId || reqOrgCode) {
       const requestedOrg = reqOrgId
-        ? await Organization.findById(reqOrgId).select('status').lean()
-        : await Organization.findOne({ code: reqOrgCode }).select('status').lean();
+        ? await Organization.findById(reqOrgId).select('status code isReservedAdmin').lean()
+        : await Organization.findOne({ code: reqOrgCode }).select('status code isReservedAdmin').lean();
 
-      if (!requestedOrg || requestedOrg.status !== ORGANIZATION_STATUS.ACTIVE) {
+      if (!requestedOrg || requestedOrg.status !== ORGANIZATION_STATUS.ACTIVE || requestedOrg.isReservedAdmin || String(requestedOrg.code || '').toUpperCase() === 'ENFORIX') {
         throw ApiError.forbidden('You are not authorized for the selected organization.');
       }
       if (!userOrgId || String(requestedOrg._id) !== userOrgId) {

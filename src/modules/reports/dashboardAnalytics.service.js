@@ -100,7 +100,14 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   // Organization summary (Super Admin only)
   let organizationsSummary = null;
   if (isAdmin) {
-    const orgQuery = orgScope ? { _id: new mongoose.Types.ObjectId(orgScope) } : {};
+    const enforixExclude = {
+      name: { $not: /^enforix$/i },
+      code: { $not: /^enforix$/i },
+      isReservedAdmin: { $ne: true },
+    };
+    const orgQuery = orgScope
+      ? { _id: new mongoose.Types.ObjectId(orgScope), ...enforixExclude }
+      : { ...enforixExclude };
     const [totalOrganizations, activeOrganizations, activeLocationTrackingOrganizations] = await Promise.all([
       Organization.countDocuments(orgQuery),
       Organization.countDocuments({ ...orgQuery, status: ORGANIZATION_STATUS.ACTIVE }),

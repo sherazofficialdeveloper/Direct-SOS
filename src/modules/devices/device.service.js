@@ -374,6 +374,35 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
   return device;
 }
 
+async function markDeviceStay(id, actor) {
+  const device = await Device.findById(id);
+  if (!device) {
+    throw ApiError.notFound('Device not found');
+  }
+  const now = new Date();
+  device.status = DEVICE_STATUS.ACTIVE;
+  device.reactivatedAt = now;
+  device.reactivatedBy = actor._id || actor.id;
+  device.lastActivityAt = now;
+  await device.save();
+
+  await DeviceLoginEvent.create({
+    deviceRef: device._id,
+    deviceId: device.deviceId,
+    eventType: DEVICE_EVENT_TYPES.DEVICE_STAY_CONFIRMED,
+    userId: device.lastUserId || null,
+    userName: device.lastUserName || '',
+    userEmail: device.lastUserEmail || '',
+    organizationId: device.organizationId,
+    actorId: actor._id || actor.id,
+    actorName: actor.username || '',
+    metadata: { stayConfirmed: true },
+    occurredAt: now,
+  });
+
+  return device;
+}
+
 async function getDeviceReports(query = {}, reqUser) {
   const dateRange = resolveReportDateRange(query);
   const filter = {
@@ -462,5 +491,6 @@ module.exports = {
   listDevices,
   getDeviceById,
   updateDeviceStatus,
+  markDeviceStay,
   getDeviceReports,
 };

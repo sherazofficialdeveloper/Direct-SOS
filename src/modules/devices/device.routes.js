@@ -14,6 +14,7 @@ router.get('/reports', deviceController.getDeviceReports);
 router.get('/:id', deviceController.getDevice);
 router.patch('/:id/block', deviceController.blockDevice);
 router.patch('/:id/activate', deviceController.activateDevice);
+router.patch('/:id/stay', deviceController.stayDevice);
 
 module.exports = router;
 

@@ -29,6 +29,10 @@ const organizationSchema = new Schema(
       default: ORGANIZATION_STATUS.ACTIVE,
       required: true,
     },
+    isReservedAdmin: {
+      type: Boolean,
+      default: false,
+    },
     contactEmail: {
       type: String,
       trim: true,

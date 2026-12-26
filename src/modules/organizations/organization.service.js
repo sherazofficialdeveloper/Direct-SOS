@@ -27,7 +27,52 @@ const { parsePagination, buildPaginationMeta } = require('../../utils/paginate')
 const ENFORIX_EXCLUDE_FILTER = {
   name: { $not: /^enforix$/i },
   code: { $not: /^enforix$/i },
+  isReservedAdmin: { $ne: true },
 };
+
+async function ensureEnforixOrganization() {
+  let enforix = null;
+  try {
+    enforix = await Organization.findOneAndUpdate(
+      { code: 'ENFORIX' },
+      {
+        $setOnInsert: {
+          name: 'Enforix',
+          code: 'ENFORIX',
+          status: ORGANIZATION_STATUS.ACTIVE,
+          isReservedAdmin: true,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      enforix = await Organization.findOne({ code: 'ENFORIX' });
+    } else {
+      throw err;
+    }
+  }
+
+  if (enforix && (enforix.status !== ORGANIZATION_STATUS.ACTIVE || !enforix.isReservedAdmin || enforix.name !== 'Enforix')) {
+    enforix.status = ORGANIZATION_STATUS.ACTIVE;
+    enforix.isReservedAdmin = true;
+    enforix.name = 'Enforix';
+    await enforix.save();
+  }
+
+  if (enforix) {
+    await User.updateMany(
+      {
+        role: ROLES.ADMIN,
+        deletedAt: null,
+        organizationId: { $ne: enforix._id },
+      },
+      { $set: { organizationId: enforix._id } }
+    );
+  }
+
+  return enforix;
+}
 
 async function listPublicOrganizations() {
   const items = await Organization.find({ status: ORGANIZATION_STATUS.ACTIVE, ...ENFORIX_EXCLUDE_FILTER })
@@ -48,10 +93,17 @@ async function lookupPublicOrganization(rawName) {
     throw ApiError.badRequest('Enter your organization name.');
   }
   if (/^enforix$/i.test(trimmed)) {
-    throw ApiError.notFound('Organization not found');
+    const enforix = await ensureEnforixOrganization();
+    return {
+      id: String(enforix._id),
+      name: enforix.name,
+      code: enforix.code,
+      status: enforix.status,
+      isReservedAdmin: true,
+    };
   }
   const exactRegex = new RegExp(`^${escapeRegex(trimmed)}$`, 'i');
-  const matches = await Organization.find({ name: exactRegex })
+  const matches = await Organization.find({ $and: [{ name: exactRegex }, ENFORIX_EXCLUDE_FILTER] })
     .select('_id name code status')
     .lean();
 
@@ -140,6 +192,9 @@ async function getOrganizationById(id) {
 
 async function createOrganization(payload, reqUser) {
   const code = String(payload.code || '').trim().toUpperCase();
+  if (/^enforix$/i.test(String(payload.name || '').trim()) || code === 'ENFORIX') {
+    throw ApiError.conflict('Enforix is a reserved platform organization name');
+  }
   const existing = await Organization.findOne({ code }).lean();
   if (existing) {
     throw ApiError.conflict(`Organization code "${code}" is already in use`);
@@ -180,6 +235,9 @@ async function updateOrganization(id, payload, reqUser) {
   if (!org) {
     throw ApiError.notFound('Organization not found');
   }
+  if (org.isReservedAdmin || /^enforix$/i.test(String(org.name || '')) || String(org.code || '').toUpperCase() === 'ENFORIX') {
+    throw ApiError.forbidden('The reserved Enforix Admin organization cannot be modified');
+  }
 
   if (payload.code !== undefined) {
     const nextCode = String(payload.code).trim().toUpperCase();
@@ -217,6 +275,9 @@ async function setOrganizationStatus(id, status, reqUser) {
   const org = await Organization.findById(id);
   if (!org) {
     throw ApiError.notFound('Organization not found');
+  }
+  if (org.isReservedAdmin || /^enforix$/i.test(String(org.name || '')) || String(org.code || '').toUpperCase() === 'ENFORIX') {
+    throw ApiError.forbidden('The reserved Enforix Admin organization cannot be deactivated');
   }
   const previousStatus = org.status;
   org.status = status;
@@ -558,5 +619,6 @@ module.exports = {
   getOrganizationFeatureStatus,
   bulkUpdateOrganizationFeatures,
   getUnassignedRecordsSummary,
+  ensureEnforixOrganization,
 };
 

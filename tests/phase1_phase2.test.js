@@ -209,6 +209,16 @@ describe('Phase 1 (Primary/Assistant SOS) & Phase 2 (Device Management)', () => 
       });
     expect(reactivatedLogin.status).toBe(200);
 
+    // Stay keeps device authorized without revoking session or sending extra notifications
+    const notifCountBeforeStay = await Notification.countDocuments({ category: 'device' });
+    const stayRes = await request(app)
+      .patch(`/api/devices/${deviceDbId}/stay`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(stayRes.status).toBe(200);
+    expect(stayRes.body.data.device.status).toBe('active');
+    const notifCountAfterStay = await Notification.countDocuments({ category: 'device' });
+    expect(notifCountAfterStay).toBe(notifCountBeforeStay);
+
     // Device report returns summary and events
     const reportRes = await request(app)
       .get('/api/devices/reports')

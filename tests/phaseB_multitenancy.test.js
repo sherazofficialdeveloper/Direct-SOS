@@ -428,12 +428,11 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
   });
 
   test('reports mixed feature status across business orgs (excluding Enforix) and supports bulk Location Tracking toggle', async () => {
-    await Organization.create({
-      name: 'Enforix',
-      code: 'ENFORIX',
-      status: 'active',
-      features: { locationTracking: { enabled: false }, videoCalling: { enabled: false } },
-    });
+    await Organization.findOneAndUpdate(
+      { code: 'ENFORIX' },
+      { $setOnInsert: { name: 'Enforix', code: 'ENFORIX', status: 'active', isReservedAdmin: true } },
+      { upsert: true, new: true }
+    );
 
     await request(app)
       .patch(`/api/organizations/${orgA.id}/features`)
@@ -457,5 +456,79 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     expect(bulkRes.body.data.updatedCount).toBe(2);
     expect(bulkRes.body.data.locationTracking.mixed).toBe(false);
     expect(bulkRes.body.data.locationTracking.enabled).toBe(true);
+  });
+
+  test('verifies and maintains Enforix Admin organization in MongoDB while excluding it from business lists and preventing duplicates/deletion', async () => {
+    // Public lookup for Enforix auto-creates/verifies the reserved Admin organization without auth token
+    const lookup1 = await request(app).get('/api/organizations/lookup').query({ name: 'Enforix' });
+    expect(lookup1.status).toBe(200);
+    expect(lookup1.body.data.organization.name).toBe('Enforix');
+    expect(lookup1.body.data.organization.code).toBe('ENFORIX');
+    expect(lookup1.body.data.organization.isReservedAdmin).toBe(true);
+
+    // Calling lookup again does not create duplicate Enforix records
+    const lookup2 = await request(app).get('/api/organizations/lookup').query({ name: 'enforix' });
+    expect(lookup2.status).toBe(200);
+    expect(lookup2.body.data.organization.id).toBe(lookup1.body.data.organization.id);
+    const enforixCount = await Organization.countDocuments({ code: 'ENFORIX' });
+    expect(enforixCount).toBe(1);
+
+    // Excluded from public and admin business organization lists
+    const publicRes = await request(app).get('/api/organizations/public');
+    expect(publicRes.status).toBe(200);
+    expect(publicRes.body.data.organizations.some((o) => o.code === 'ENFORIX')).toBe(false);
+
+    const adminListRes = await request(app)
+      .get('/api/organizations')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminListRes.status).toBe(200);
+    expect(adminListRes.body.data.organizations.some((o) => o.code === 'ENFORIX')).toBe(false);
+
+    // Cannot create duplicate Enforix or deactivate/modify Enforix
+    const dupCreate = await request(app)
+      .post('/api/organizations')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Enforix', code: 'ENFORIX' });
+    expect(dupCreate.status).toBe(409);
+
+    const deactivateEnforix = await request(app)
+      .patch(`/api/organizations/${lookup1.body.data.organization.id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'inactive' });
+    expect(deactivateEnforix.status).toBe(403);
+
+    // Admin login succeeds and associates the Admin account with Enforix (including Admins that previously had a different organizationId)
+    const legacyAdmin = await User.create({
+      username: 'legacyadmin',
+      email: 'legacyadmin@example.com',
+      mobileNumber: '+61400000901',
+      passwordHash: await bcrypt.hash('StrongPass123!', 10),
+      role: ROLES.ADMIN,
+      status: USER_STATUS.ACTIVE,
+      organizationId: orgA.id,
+    });
+    const adminLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'legacyadmin@example.com', password: 'StrongPass123!', role: 'admin' });
+    expect(adminLogin.status).toBe(200);
+    expect(adminLogin.body.data.organization?.code).toBe('ENFORIX');
+    const refreshedLegacyAdmin = await User.findById(legacyAdmin._id).lean();
+    expect(String(refreshedLegacyAdmin.organizationId)).toBe(String(lookup1.body.data.organization.id));
+
+    // Ordinary User / People Leader cannot log in with Enforix scope
+    const userEnforixAttempt = await request(app)
+      .post('/api/auth/login')
+      .send({
+        identifier: 'leadera@example.com',
+        password: 'StrongPass123!',
+        role: 'people leader',
+        organizationId: lookup1.body.data.organization.id,
+      });
+    expect(userEnforixAttempt.status).toBe(403);
+
+    // Invalid organization lookup returns clear 404 without auth-token error
+    const invalidLookup = await request(app).get('/api/organizations/lookup').query({ name: 'NonExistentOrg999' });
+    expect(invalidLookup.status).toBe(404);
+    expect(invalidLookup.body.message).not.toMatch(/token/i);
   });
 });
