@@ -24,4 +24,25 @@ const loginValidation = [
     .withMessage('Select a valid sign-in mode'),
 ];
 
-module.exports = { loginValidation };
+const forgotPasswordValidation = [
+  body('email')
+    .trim()
+    .notEmpty()
+    .withMessage('Email address is required')
+    .isEmail()
+    .withMessage('Enter a valid email address')
+    .normalizeEmail(),
+];
+
+const resetPasswordValidation = [
+  body('token')
+    .trim()
+    .notEmpty()
+    .withMessage('Reset token is required'),
+  body('password')
+    .isString()
+    .isLength({ min: 8, max: 128 })
+    .withMessage('Password must be between 8 and 128 characters'),
+];
+
+module.exports = { loginValidation, forgotPasswordValidation, resetPasswordValidation };

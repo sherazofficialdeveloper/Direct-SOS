@@ -15,6 +15,11 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * safety net: it doesn't accept a role parameter at all.
  */
 const createUserValidation = [
+  body('fullName')
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Full name must be between 2 and 100 characters'),
   body('username')
     .trim()
     .notEmpty()
@@ -41,14 +46,22 @@ const createUserValidation = [
     .withMessage('Email must be a valid email address')
     .normalizeEmail(),
   body('collectionId')
-    .notEmpty()
-    .withMessage('collectionId is required')
+    .optional({ checkFalsy: true })
     .isMongoId()
     .withMessage('Invalid collectionId'),
+  body('organizationId')
+    .optional({ checkFalsy: true })
+    .isMongoId()
+    .withMessage('Invalid organizationId'),
   body('role').not().exists().withMessage('role cannot be set on user creation'),
 ];
 
 const createBossValidation = [
+  body('fullName')
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Full name must be between 2 and 100 characters'),
   body('username')
     .trim()
     .notEmpty()
@@ -74,11 +87,16 @@ const createBossValidation = [
     .withMessage('Email must be a valid email address')
     .normalizeEmail(),
   body('collectionIds')
-    .isArray({ min: 1 })
-    .withMessage('collectionIds must be an array with at least one collection id'),
+    .optional()
+    .isArray()
+    .withMessage('collectionIds must be an array'),
   body('collectionIds.*')
     .isMongoId()
     .withMessage('Each collectionId must be a valid Mongo ID'),
+  body('organizationId')
+    .optional({ checkFalsy: true })
+    .isMongoId()
+    .withMessage('Invalid organizationId'),
   body('groupRole')
     .optional()
     .isIn(['boss', 'people leader', 'user'])

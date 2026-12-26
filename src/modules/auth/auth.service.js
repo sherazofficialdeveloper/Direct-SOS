@@ -1,8 +1,11 @@
+const crypto = require('crypto');
 const User = require('../users/user.model');
+const PasswordResetToken = require('./passwordResetToken.model');
 const Collection = require('../collections/collection.model');
 const Organization = require('../organizations/organization.model');
 const { ORGANIZATION_STATUS } = require('../organizations/organization.model');
 const ApiError = require('../../utils/ApiError');
+const env = require('../../config/env');
 const { generateToken } = require('../../utils/jwt');
 const { USER_STATUS } = require('../../constants/sosConstants');
 const { ROLES } = require('../../constants/roles');
@@ -10,6 +13,9 @@ const { formatUserRecord } = require('../users/user.service');
 const deviceService = require('../devices/device.service');
 const auditService = require('../audit/audit.service');
 const consentService = require('../consents/consent.service');
+const emailService = require('../emails/email.service');
+const { passwordResetTemplate } = require('../emails/email.templates');
+const { EMAIL_CATEGORIES } = require('../emails/emailLog.model');
 
 /**
  * Authenticates a user by username OR email + password.
@@ -112,6 +118,7 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
   const token = generateToken({
     sub: user._id.toString(),
     role: user.role, // sourced from the DB record, never from the request
+    tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0,
     ...(userOrgId ? { organizationId: userOrgId } : {}),
     ...(device?.deviceId ? { deviceId: device.deviceId } : {}),
   });
@@ -173,4 +180,107 @@ async function logout(user, deviceId) {
   return { loggedOut: true };
 }
 
-module.exports = { login, logout };
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+function hashResetToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken || '').trim()).digest('hex');
+}
+
+async function requestPasswordReset(emailInput) {
+  const email = String(emailInput || '').trim().toLowerCase();
+  const user = await User.findOne({ email, deletedAt: null }).select('_id email fullName username status organizationId role');
+
+  if (!user || user.status !== USER_STATUS.ACTIVE) {
+    // Never reveal whether an email address exists in the system.
+    return { requested: true };
+  }
+
+  await PasswordResetToken.updateMany(
+    { userId: user._id, usedAt: null },
+    { $set: { usedAt: new Date() } }
+  );
+
+  const rawToken = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashResetToken(rawToken);
+  const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+
+  await PasswordResetToken.create({
+    userId: user._id,
+    tokenHash,
+    expiresAt,
+  });
+
+  const baseUrl = String(env.appLinks?.webPortalUrl || env.appLinks?.universalBaseUrl || 'https://snowy-mediumslateblue-tiger-34.hostingersite.com').replace(/\/$/, '');
+  const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+  const deepLinkUrl = `directsos://reset-password?token=${encodeURIComponent(rawToken)}`;
+
+  const { subject, body, html } = passwordResetTemplate({
+    fullName: user.fullName,
+    username: user.username,
+    resetUrl,
+    deepLinkUrl,
+    expiresAt,
+  });
+
+  await emailService.sendTrackedEmail({
+    organizationId: user.organizationId || null,
+    category: EMAIL_CATEGORIES.SYSTEM,
+    recipientEmail: user.email,
+    subject,
+    body,
+    html,
+    createdBy: user._id,
+  });
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.password_reset_request',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  return { requested: true };
+}
+
+async function resetPassword(rawToken, newPassword) {
+  const tokenHash = hashResetToken(rawToken);
+  const record = await PasswordResetToken.findOneAndUpdate(
+    {
+      tokenHash,
+      usedAt: null,
+      expiresAt: { $gt: new Date() },
+    },
+    { $set: { usedAt: new Date() } },
+    { new: true }
+  );
+
+  if (!record) {
+    throw ApiError.badRequest('This password reset token is invalid or has expired');
+  }
+
+  const user = await User.findById(record.userId);
+  if (!user || user.deletedAt || user.status !== USER_STATUS.ACTIVE) {
+    throw ApiError.badRequest('Account is unavailable for password reset');
+  }
+
+  await user.setPassword(newPassword);
+  user.tokenVersion = (typeof user.tokenVersion === 'number' ? user.tokenVersion : 0) + 1;
+  await user.save();
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.password_reset_complete',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  return { reset: true };
+}
+
+module.exports = { login, logout, requestPasswordReset, resetPassword };

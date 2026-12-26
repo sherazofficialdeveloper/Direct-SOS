@@ -579,6 +579,39 @@ function getProviderHealth(reqUser) {
   return emailProvider.getHealthStatus();
 }
 
+async function deleteEmailLog(logId, reqUser) {
+  if (reqUser.role !== ROLES.ADMIN) {
+    throw ApiError.forbidden('Only Super Admin can delete email delivery logs');
+  }
+  const log = await EmailLog.findById(logId);
+  if (!log) {
+    throw ApiError.notFound('Email log not found');
+  }
+
+  const snapshot = {
+    id: String(log._id),
+    category: log.category,
+    recipientEmail: log.recipientEmail,
+    status: log.status,
+    organizationId: log.organizationId ? String(log.organizationId) : null,
+  };
+
+  await EmailLog.deleteOne({ _id: log._id });
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: log.organizationId || null,
+    action: 'email_log.delete',
+    targetResource: 'EmailLog',
+    targetId: log._id,
+    outcome: 'success',
+    metadata: snapshot,
+  });
+
+  return { deletedId: String(log._id) };
+}
+
 module.exports = {
   sendTrackedEmail,
   previewBroadcast,
@@ -587,6 +620,7 @@ module.exports = {
   cancelBroadcast,
   listEmailLogs,
   retryEmailLog,
+  deleteEmailLog,
   handleResendWebhook,
   getProviderHealth,
   computeBackoffMs,

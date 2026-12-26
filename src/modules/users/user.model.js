@@ -27,6 +27,15 @@ const userSchema = new Schema(
       unique: true,
       trim: true,
     },
+    fullName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
     mobileNumber: {
       type: String,
       required: true,
@@ -159,7 +168,7 @@ userSchema.index({ adminCreated: 1 });
 userSchema.index({ status: 1 });
 userSchema.index({ deletedAt: 1 });
 
-userSchema.pre('save', function syncCollectionMemberships(next) {
+userSchema.pre('save', function syncCollectionMemberships() {
   if (this.collectionId && (!this.groupMemberships || this.groupMemberships.length === 0)) {
     this.groupMemberships = [{
       collectionId: this.collectionId,
@@ -169,7 +178,6 @@ userSchema.pre('save', function syncCollectionMemberships(next) {
   } else if ((!this.collectionId) && this.groupMemberships && this.groupMemberships.length > 0) {
     this.collectionId = this.groupMemberships[0].collectionId;
   }
-  next();
 });
 
 /**

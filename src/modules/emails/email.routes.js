@@ -24,6 +24,7 @@ router.use(authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER));
 router.get('/health', emailController.getHealth);
 router.get('/logs', listLogsValidation, validateRequest, emailController.listLogs);
 router.post('/logs/:id/retry', invitationLimiter, logIdParam, validateRequest, emailController.retryLog);
+router.delete('/logs/:id', authorize(ROLES.ADMIN), logIdParam, validateRequest, emailController.deleteLog);
 
 router.get('/broadcasts', emailController.listBroadcasts);
 router.post('/broadcasts/preview', broadcastPayloadValidation, validateRequest, emailController.previewBroadcast);

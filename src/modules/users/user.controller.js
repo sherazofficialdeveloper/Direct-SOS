@@ -10,9 +10,10 @@ const httpStatus = require('../../constants/httpStatus');
  * extracted here, even if somehow present after validation.
  */
 const createUser = asyncHandler(async (req, res) => {
-  const { username, mobileNumber, password, email, collectionId, organizationId } = req.body;
+  const { fullName, username, mobileNumber, password, email, collectionId, organizationId } = req.body;
   const resolvedOrgId = req.user.role === 'admin' ? (organizationId || null) : (req.user.organizationId || null);
   const user = await userService.createUser({
+    fullName,
     username,
     mobileNumber,
     password,
@@ -24,13 +25,16 @@ const createUser = asyncHandler(async (req, res) => {
 });
 
 const createOrAssignBoss = asyncHandler(async (req, res) => {
-  const { username, mobileNumber, password, email, collectionIds, groupRole } = req.body;
+  const { fullName, username, mobileNumber, password, email, collectionIds, groupRole, organizationId } = req.body;
+  const resolvedOrgId = req.user.role === 'admin' ? (organizationId || null) : (req.user.organizationId || null);
   const result = await userService.createOrAssignBoss({
+    fullName,
     username,
     mobileNumber,
     password,
     email,
     collectionIds,
+    organizationId: resolvedOrgId,
     groupRole: groupRole || 'people leader',
   });
   ApiResponse.send(res, {

@@ -8,6 +8,7 @@ const invitationIdParam = [
 const createInvitationValidation = [
   body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
   body('fullName').optional().trim().isLength({ max: 120 }),
+  body('username').optional().trim().isLength({ min: 3, max: 50 }),
   body('mobileNumber').optional().trim().isLength({ max: 30 }),
   body('organizationId').optional().isMongoId().withMessage('Invalid organizationId'),
   body('intendedRole').optional().isString().trim(),

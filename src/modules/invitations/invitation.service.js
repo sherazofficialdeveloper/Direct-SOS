@@ -180,17 +180,29 @@ async function resolveScopeAndValidateInvitationInput(payload, reqUser) {
 async function createInvitation(payload, reqUser, { skipEmail = false } = {}) {
   const { org, intendedRole, groupIds } = await resolveScopeAndValidateInvitationInput(payload, reqUser);
   const email = String(payload.email || '').trim().toLowerCase();
+  const username = String(payload.username || '').trim();
 
   const existingUser = await User.findOne({ email, deletedAt: null }).lean();
   if (existingUser) {
     throw ApiError.conflict(`An active or existing account already exists for ${email}`);
   }
+  if (username) {
+    const existingUsernameUser = await User.findOne({ username, deletedAt: null }).lean();
+    if (existingUsernameUser) {
+      throw ApiError.conflict(`Username "${username}" is already taken`);
+    }
+  }
 
-  // Revoke any stale pending invitation for the same org + email so only the latest token is valid.
-  await Invitation.updateMany(
-    { organizationId: org._id, email, status: INVITATION_STATUS.PENDING },
-    { $set: { status: INVITATION_STATUS.REVOKED, revokedAt: new Date(), revokedBy: reqUser._id } }
-  );
+  const now = new Date();
+  const existingPending = await Invitation.findOne({
+    organizationId: org._id,
+    email,
+    status: INVITATION_STATUS.PENDING,
+    expiresAt: { $gt: now },
+  }).lean();
+  if (existingPending) {
+    throw ApiError.conflict(`A pending invitation already exists for ${email}. Use Resend or Revoke in Invitation Management.`);
+  }
 
   const rawToken = generateRawToken();
   const tokenHash = hashToken(rawToken);
@@ -200,6 +212,7 @@ async function createInvitation(payload, reqUser, { skipEmail = false } = {}) {
     organizationId: org._id,
     email,
     fullName: String(payload.fullName || '').trim(),
+    username,
     mobileNumber: String(payload.mobileNumber || '').trim(),
     intendedRole,
     groupIds,
@@ -498,7 +511,7 @@ async function acceptInvitation(payload, reqMeta = {}) {
   }
 
   const baseUsername = String(
-    payload.username || existing.fullName || existing.email.split('@')[0]
+    payload.username || existing.username || existing.fullName || existing.email.split('@')[0]
   ).trim();
   let username = baseUsername || `user_${Date.now()}`;
   const usernameTaken = await User.findOne({ username }).lean();
@@ -539,6 +552,7 @@ async function acceptInvitation(payload, reqMeta = {}) {
   const membershipRole = existing.intendedRole === ROLES.PEOPLE_LEADER ? 'people leader' : 'user';
 
   const user = await User.create({
+    fullName: existing.fullName || '',
     username,
     email: existing.email,
     mobileNumber,
@@ -585,12 +599,53 @@ async function acceptInvitation(payload, reqMeta = {}) {
   };
 }
 
+async function deleteInvitation(invitationId, reqUser) {
+  if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
+    throw ApiError.forbidden('Only Super Admin or People Leaders can delete invitations');
+  }
+  const invitation = await Invitation.findById(invitationId);
+  if (!invitation) {
+    throw ApiError.notFound('Invitation not found');
+  }
+  if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    if (String(invitation.organizationId) !== String(reqUser.organizationId)) {
+      throw ApiError.forbidden('Cannot delete an invitation from another organization');
+    }
+    if (invitation.intendedRole !== ROLES.USER) {
+      throw ApiError.forbidden('People Leaders can only manage User invitations');
+    }
+  }
+  if (![INVITATION_STATUS.REVOKED, INVITATION_STATUS.EXPIRED].includes(invitation.status)) {
+    throw ApiError.badRequest('Only revoked or expired invitations can be deleted');
+  }
+
+  await Invitation.deleteOne({ _id: invitation._id });
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: invitation.organizationId,
+    action: 'invitation.delete',
+    targetResource: 'Invitation',
+    targetId: invitation._id,
+    outcome: 'success',
+    metadata: {
+      email: invitation.email,
+      status: invitation.status,
+      intendedRole: invitation.intendedRole,
+    },
+  });
+
+  return { deletedId: String(invitation._id) };
+}
+
 module.exports = {
   createInvitation,
   listInvitations,
   resendInvitation,
   resendAllPendingInvitations,
   revokeInvitation,
+  deleteInvitation,
   verifyInvitationToken,
   acceptInvitation,
   hashToken,

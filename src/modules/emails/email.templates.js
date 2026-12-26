@@ -242,6 +242,45 @@ function announcementTemplate({ organizationName, title, messageBody, senderName
   };
 }
 
+function passwordResetTemplate({ fullName, username, resetUrl, deepLinkUrl, expiresAt }) {
+  const safeName = stripCrLf(fullName || username || 'there');
+  const expiresLabel = expiresAt ? new Date(expiresAt).toLocaleString() : '1 hour';
+  const subject = 'Direct SOS — Password Reset Request';
+  const body = [
+    `Hello ${safeName},`,
+    '',
+    'We received a request to reset your Direct SOS password.',
+    '',
+    `Reset link (valid until ${expiresLabel}): ${resetUrl}`,
+    deepLinkUrl ? `Mobile app link: ${deepLinkUrl}` : '',
+    '',
+    'If you did not request a password reset, you can safely ignore this email.',
+  ].filter(Boolean).join('\n');
+
+  const innerHtml = `
+    <p style="margin:0 0 12px;">Hello <strong>${escapeHtml(safeName)}</strong>,</p>
+    <p style="margin:0 0 16px;">We received a request to reset your <strong>Direct SOS</strong> account password.</p>
+    <p style="margin:0 0 18px;">
+      <a href="${escapeHtml(resetUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;">
+        Reset Password
+      </a>
+    </p>
+    <p style="margin:0 0 8px;font-size:12px;color:#52525B;">This single-use link expires on <strong>${escapeHtml(expiresLabel)}</strong>.</p>
+    ${deepLinkUrl ? `<p style="margin:0 0 8px;font-size:12px;color:#52525B;">Direct SOS app link: <a href="${escapeHtml(deepLinkUrl)}" style="color:#E4002B;">${escapeHtml(deepLinkUrl)}</a></p>` : ''}
+    <p style="margin:12px 0 0;font-size:12px;color:#71717A;">If you did not request this change, you can safely ignore this email.</p>
+  `;
+
+  return {
+    subject,
+    body,
+    html: renderBrandedLayout({
+      title: subject,
+      subtitle: 'Password Reset',
+      innerHtml,
+    }),
+  };
+}
+
 module.exports = {
   escapeHtml,
   stripCrLf,
@@ -249,5 +288,6 @@ module.exports = {
   peopleLeaderInvitationTemplate,
   monthlyReportTemplate,
   announcementTemplate,
+  passwordResetTemplate,
 };
 

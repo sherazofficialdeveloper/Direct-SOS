@@ -29,6 +29,7 @@ router.post('/', invitationLimiter, createInvitationValidation, validateRequest,
 router.post('/resend-all', invitationLimiter, invitationController.resendAllPending);
 router.post('/:id/resend', invitationLimiter, invitationIdParam, validateRequest, invitationController.resendInvitation);
 router.post('/:id/revoke', invitationIdParam, validateRequest, invitationController.revokeInvitation);
+router.delete('/:id', invitationIdParam, validateRequest, invitationController.deleteInvitation);
 
 module.exports = router;
 

@@ -193,6 +193,97 @@ async function generateTemplateBuffer(entity, reqUser) {
     throw ApiError.forbidden('Templates are restricted to Super Admin and People Leaders');
   }
   const schema = ENTITY_SCHEMAS[entity];
+  if (entity === EXCEL_ENTITIES.UNIFIED) {
+    const sampleRows = [
+      {
+        recordType: 'organization',
+        organizationCode: 'SAMPLE_ACME',
+        groupName: '[SAMPLE] Acme Safety Services',
+        groupType: '',
+        emergencyCallNumber: '',
+        fullName: '',
+        username: '',
+        email: 'safety@acme.example',
+        mobileNumber: '+61400000000',
+        role: '',
+        isWelfareCheckGroup: '',
+        welfareReminderTime: '',
+        welfareTimezone: 'Australia/Melbourne',
+      },
+      {
+        recordType: 'group',
+        organizationCode: 'SAMPLE_ACME',
+        groupName: '[SAMPLE] Melbourne Field Team',
+        groupType: 'workers',
+        emergencyCallNumber: '000',
+        fullName: '',
+        username: '',
+        email: '',
+        mobileNumber: '',
+        role: '',
+        isWelfareCheckGroup: 'true',
+        welfareReminderTime: '09:00',
+        welfareTimezone: 'Australia/Melbourne',
+      },
+      {
+        recordType: 'people_leader',
+        organizationCode: 'SAMPLE_ACME',
+        groupName: '[SAMPLE] Melbourne Field Team',
+        groupType: '',
+        emergencyCallNumber: '',
+        fullName: '[SAMPLE] Alex Leader',
+        username: 'sample.alex.leader',
+        email: 'sample.leader@acme.example',
+        mobileNumber: '+61400111222',
+        role: 'people leader',
+        isWelfareCheckGroup: '',
+        welfareReminderTime: '',
+        welfareTimezone: '',
+      },
+      {
+        recordType: 'user',
+        organizationCode: 'SAMPLE_ACME',
+        groupName: '[SAMPLE] Melbourne Field Team',
+        groupType: '',
+        emergencyCallNumber: '',
+        fullName: '[SAMPLE] Jordan User',
+        username: 'sample.jordan.user',
+        email: 'sample.user@acme.example',
+        mobileNumber: '+61400333444',
+        role: 'user',
+        isWelfareCheckGroup: '',
+        welfareReminderTime: '',
+        welfareTimezone: '',
+      },
+    ];
+
+    const instructionsColumns = [
+      { header: 'Step', key: 'step', width: 10 },
+      { header: 'Topic', key: 'topic', width: 26 },
+      { header: 'Instructions', key: 'instructions', width: 95 },
+    ];
+    const instructionsRows = [
+      { step: '1', topic: 'Import Sequence', instructions: 'Fill rows in order: 1) organization (create organization first if needed), 2) group, 3) people_leader, 4) user.' },
+      { step: '2', topic: 'Remove Sample Rows', instructions: 'Delete or replace all [SAMPLE] / SAMPLE_ACME / .example rows before importing. Sample rows are automatically skipped.' },
+      { step: '3', topic: 'Required Columns', instructions: 'recordType is required (group, people_leader, user). Groups require groupName and emergencyCallNumber. People Leaders and Users require fullName, username, email, and mobileNumber.' },
+      { step: '4', topic: 'Mobile Numbers', instructions: 'Always use international format starting with + and country code, e.g. +61400111222.' },
+      { step: '5', topic: 'Linking Records', instructions: 'Match organizationCode and groupName exactly across rows so People Leaders and Users are linked to the right group and organization.' },
+    ];
+
+    return buildWorkbookBuffer([
+      {
+        name: entity,
+        columns: schema.columns,
+        rows: sampleRows,
+      },
+      {
+        name: 'Instructions',
+        columns: instructionsColumns,
+        rows: instructionsRows,
+      },
+    ]);
+  }
+
   return buildWorkbookBuffer([
     {
       name: entity,
@@ -412,6 +503,21 @@ async function evaluateImportRows(entity, fileBuffer, reqUser, options = {}) {
   const evaluated = [];
 
   for (const { rowNumber, data } of rows) {
+    const isSampleRow = Object.values(data || {}).some((val) => {
+      const str = String(val || '');
+      return /\[SAMPLE\]|^SAMPLE_/i.test(str) || /\.example$/i.test(str.trim());
+    });
+    if (isSampleRow) {
+      evaluated.push({
+        rowNumber,
+        data,
+        status: 'skipped',
+        errors: ['Sample template row skipped automatically'],
+        payload: null,
+      });
+      continue;
+    }
+
     const errors = [];
     let resolvedPayload = null;
     let status = 'valid';

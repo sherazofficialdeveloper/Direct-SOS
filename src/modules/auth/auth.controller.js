@@ -57,4 +57,22 @@ const logout = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { login, getMe, logout };
+const forgotPassword = asyncHandler(async (req, res) => {
+  const result = await authService.requestPasswordReset(req.body.email);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'If an account matches that email, a password reset link has been sent.',
+    data: result,
+  });
+});
+
+const resetPassword = asyncHandler(async (req, res) => {
+  const result = await authService.resetPassword(req.body.token, req.body.password);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Password has been reset successfully. Please sign in with your new password.',
+    data: result,
+  });
+});
+
+module.exports = { login, getMe, logout, forgotPassword, resetPassword };

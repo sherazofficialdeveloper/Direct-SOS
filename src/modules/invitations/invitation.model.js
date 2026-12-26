@@ -30,6 +30,11 @@ const invitationSchema = new Schema(
       trim: true,
       default: '',
     },
+    username: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     mobileNumber: {
       type: String,
       trim: true,

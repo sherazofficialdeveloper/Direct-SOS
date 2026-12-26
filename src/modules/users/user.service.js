@@ -33,28 +33,72 @@ async function assertCollectionExists(collectionId) {
  * can make this create anything other than ROLES.USER. The only place
  * ROLES.ADMIN is ever assigned is src/seeds/createAdmin.js.
  */
-async function createUser({ username, mobileNumber, password, email, collectionId, organizationId = null }) {
-  const col = await assertCollectionExists(collectionId);
-  const resolvedOrgId = col.organizationId
-    ? String(col.organizationId)
-    : (organizationId ? String(organizationId) : null);
-  if (col.organizationId && organizationId && String(col.organizationId) !== String(organizationId)) {
-    throw ApiError.forbidden('Group belongs to a different organization');
+function normalizeEmail(email) {
+  const trimmed = String(email || '').trim().toLowerCase();
+  return trimmed || undefined;
+}
+
+async function assertUniqueUserFields({ username, email, mobileNumber, excludeUserId = null }) {
+  const idFilter = excludeUserId ? { _id: { $ne: excludeUserId } } : {};
+  const trimmedUsername = String(username || '').trim();
+  if (trimmedUsername) {
+    const takenUsername = await User.findOne({ username: trimmedUsername, ...idFilter, ...NOT_DELETED }).lean();
+    if (takenUsername) {
+      throw ApiError.conflict(`Username "${trimmedUsername}" is already taken`);
+    }
+  }
+  const normalizedEmail = normalizeEmail(email);
+  if (normalizedEmail) {
+    const takenEmail = await User.findOne({ email: normalizedEmail, ...idFilter, ...NOT_DELETED }).lean();
+    if (takenEmail) {
+      throw ApiError.conflict(`An account already exists for ${normalizedEmail}`);
+    }
+  }
+  const trimmedPhone = String(mobileNumber || '').trim();
+  if (trimmedPhone) {
+    const takenPhone = await User.findOne({ mobileNumber: trimmedPhone, ...idFilter, ...NOT_DELETED }).lean();
+    if (takenPhone) {
+      throw ApiError.conflict(`Mobile number ${trimmedPhone} is already registered`);
+    }
+  }
+}
+
+async function createUser({ fullName, username, mobileNumber, password, email, collectionId, organizationId = null }) {
+  let resolvedOrgId = organizationId ? String(organizationId) : null;
+  let resolvedCollectionId = collectionId || null;
+
+  if (resolvedCollectionId) {
+    const col = await assertCollectionExists(resolvedCollectionId);
+    resolvedOrgId = col.organizationId ? String(col.organizationId) : resolvedOrgId;
+    if (col.organizationId && organizationId && String(col.organizationId) !== String(organizationId)) {
+      throw ApiError.forbidden('Group belongs to a different organization');
+    }
+  } else if (!resolvedOrgId || !mongoose.Types.ObjectId.isValid(resolvedOrgId)) {
+    throw ApiError.badRequest('Either collectionId or a valid organizationId is required');
   }
 
-  const user = new User({
-    username,
+  const trimmedUsername = String(username || '').trim();
+  const normalizedEmail = normalizeEmail(email);
+  await assertUniqueUserFields({
+    username: trimmedUsername,
+    email: normalizedEmail,
     mobileNumber,
-    email: email || undefined,
-    collectionId,
+  });
+
+  const user = new User({
+    fullName: String(fullName || '').trim(),
+    username: trimmedUsername,
+    mobileNumber: String(mobileNumber || '').trim(),
+    email: normalizedEmail,
+    collectionId: resolvedCollectionId,
     organizationId: resolvedOrgId,
-    groupMemberships: [
-      {
-        collectionId,
-        role: 'user',
-        assignedAt: new Date(),
-      },
-    ],
+    groupMemberships: resolvedCollectionId
+      ? [{
+          collectionId: resolvedCollectionId,
+          role: 'user',
+          assignedAt: new Date(),
+        }]
+      : [],
     adminCreated: true,
     role: ROLES.USER, // hard-coded, never derived from caller input
   });
@@ -63,33 +107,52 @@ async function createUser({ username, mobileNumber, password, email, collectionI
   return user;
 }
 
-async function createOrAssignBoss({ username, mobileNumber, password, email, collectionIds, groupRole = 'people leader' }) {
-  if (!Array.isArray(collectionIds) || collectionIds.length === 0) {
-    throw ApiError.badRequest('At least one group must be assigned');
+async function createOrAssignBoss({ fullName, username, mobileNumber, password, email, collectionIds = [], organizationId = null, groupRole = 'people leader' }) {
+  const safeCollectionIds = Array.isArray(collectionIds) ? collectionIds.filter(Boolean) : [];
+  if (safeCollectionIds.length === 0 && (!organizationId || !mongoose.Types.ObjectId.isValid(String(organizationId)))) {
+    throw ApiError.badRequest('Either at least one group or a valid organizationId must be provided');
   }
 
   const normalizedGroupRole = (groupRole === 'boss' || groupRole === 'people leader')
     ? 'people leader'
     : groupRole;
 
-  const existingCollections = await Collection.find({ _id: { $in: collectionIds } });
-  if (existingCollections.length !== collectionIds.length) {
-    throw ApiError.badRequest('One or more collectionIds do not reference an existing collection');
+  let resolvedOrgId = organizationId ? String(organizationId) : null;
+  if (safeCollectionIds.length > 0) {
+    const existingCollections = await Collection.find({ _id: { $in: safeCollectionIds } });
+    if (existingCollections.length !== safeCollectionIds.length) {
+      throw ApiError.badRequest('One or more collectionIds do not reference an existing collection');
+    }
+    const firstOrgId = existingCollections[0]?.organizationId ? String(existingCollections[0].organizationId) : null;
+    if (resolvedOrgId && firstOrgId && firstOrgId !== resolvedOrgId) {
+      throw ApiError.forbidden('Group belongs to a different organization');
+    }
+    if (!resolvedOrgId && firstOrgId) {
+      resolvedOrgId = firstOrgId;
+    }
   }
 
-  let user = await User.findOne({ mobileNumber, ...NOT_DELETED });
+  const trimmedUsername = String(username || '').trim();
+  const normalizedEmail = normalizeEmail(email);
+  let user = await User.findOne({ mobileNumber: String(mobileNumber || '').trim(), ...NOT_DELETED });
 
   if (user) {
-    // Assign to existing user without creating a duplicate account
-    if (username && username.trim() && username.trim() !== user.username) {
-      const taken = await User.findOne({ username: username.trim(), _id: { $ne: user._id }, ...NOT_DELETED });
-      if (taken) {
-        throw ApiError.conflict('Username already taken by another user');
-      }
-      user.username = username.trim();
+    await assertUniqueUserFields({
+      username: trimmedUsername && trimmedUsername !== user.username ? trimmedUsername : null,
+      email: normalizedEmail && normalizedEmail !== user.email ? normalizedEmail : null,
+      excludeUserId: user._id,
+    });
+    if (fullName && String(fullName).trim()) {
+      user.fullName = String(fullName).trim();
+    }
+    if (trimmedUsername && trimmedUsername !== user.username) {
+      user.username = trimmedUsername;
     }
     if (email !== undefined) {
-      user.email = email === null || email === '' ? undefined : email.trim();
+      user.email = normalizedEmail;
+    }
+    if (resolvedOrgId && !user.organizationId) {
+      user.organizationId = resolvedOrgId;
     }
     if (password && password.trim()) {
       if (password.length < 8) {
@@ -116,7 +179,7 @@ async function createOrAssignBoss({ username, mobileNumber, password, email, col
       });
     }
 
-    collectionIds.forEach(colId => {
+    safeCollectionIds.forEach(colId => {
       const idx = user.groupMemberships.findIndex(m => String(m.collectionId?._id || m.collectionId) === String(colId));
       if (idx >= 0) {
         user.groupMemberships[idx].role = normalizedGroupRole;
@@ -129,8 +192,8 @@ async function createOrAssignBoss({ username, mobileNumber, password, email, col
       }
     });
 
-    if (!user.collectionId && collectionIds.length > 0) {
-      user.collectionId = collectionIds[0];
+    if (!user.collectionId && safeCollectionIds.length > 0) {
+      user.collectionId = safeCollectionIds[0];
     }
 
     await user.save();
@@ -140,24 +203,27 @@ async function createOrAssignBoss({ username, mobileNumber, password, email, col
     return { user: formatUserRecord(populated), isExistingUser: true };
   }
 
-  // Brand new Boss user
-  const usernameTaken = await User.findOne({ username: username.trim(), ...NOT_DELETED });
-  if (usernameTaken) {
-    throw ApiError.conflict('Username already taken');
-  }
+  // Brand new People Leader user
+  await assertUniqueUserFields({
+    username: trimmedUsername,
+    email: normalizedEmail,
+    mobileNumber,
+  });
 
   if (!password || password.length < 8) {
     throw ApiError.badRequest('Password is required and must be at least 8 characters');
   }
 
   user = new User({
-    username: username.trim(),
-    mobileNumber: mobileNumber.trim(),
-    email: email && email.trim() ? email.trim() : undefined,
+    fullName: String(fullName || '').trim(),
+    username: trimmedUsername,
+    mobileNumber: String(mobileNumber || '').trim(),
+    email: normalizedEmail,
+    organizationId: resolvedOrgId,
     role: normalizedGroupRole === 'people leader' ? ROLES.PEOPLE_LEADER : ROLES.USER, // never global admin
     adminCreated: true,
-    collectionId: collectionIds[0],
-    groupMemberships: collectionIds.map(id => ({
+    collectionId: safeCollectionIds[0] || null,
+    groupMemberships: safeCollectionIds.map(id => ({
       collectionId: id,
       role: normalizedGroupRole,
       assignedAt: new Date(),

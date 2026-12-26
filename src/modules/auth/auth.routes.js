@@ -2,7 +2,7 @@ const express = require('express');
 const { authLimiter, authIpLimiter } = require('../../middlewares/rateLimiter');
 const validateRequest = require('../../middlewares/validateRequest');
 const authenticate = require('../../middlewares/authenticate');
-const { loginValidation } = require('./auth.validation');
+const { loginValidation, forgotPasswordValidation, resetPasswordValidation } = require('./auth.validation');
 const authController = require('./auth.controller');
 
 const router = express.Router();
@@ -10,6 +10,8 @@ const router = express.Router();
 // POST /api/auth/login — username OR email + password. Stricter rate limit
 // than the general API to slow down credential-stuffing attempts.
 router.post('/login', authIpLimiter, authLimiter, loginValidation, validateRequest, authController.login);
+router.post('/forgot-password', authIpLimiter, authLimiter, forgotPasswordValidation, validateRequest, authController.forgotPassword);
+router.post('/reset-password', authIpLimiter, authLimiter, resetPasswordValidation, validateRequest, authController.resetPassword);
 // GET /api/auth/me — returns the authenticated user's identity as read
 // fresh from the database by the `authenticate` middleware.
 router.get('/me', authenticate, authController.getMe);

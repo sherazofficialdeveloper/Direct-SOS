@@ -62,6 +62,10 @@ async function authenticate(req, res, next) {
       throw ApiError.unauthorized('User no longer exists');
     }
 
+    if (typeof payload.tokenVersion === 'number' && typeof user.tokenVersion === 'number' && payload.tokenVersion !== user.tokenVersion) {
+      throw ApiError.unauthorized('Session has expired. Please sign in again.');
+    }
+
     if (user.status !== USER_STATUS.ACTIVE) {
       throw ApiError.forbidden('This account is inactive. Contact your administrator.');
     }

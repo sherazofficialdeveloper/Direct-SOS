@@ -70,11 +70,10 @@ const agreementSchema = new Schema(
   }
 );
 
-agreementSchema.pre('validate', function computeHash(next) {
+agreementSchema.pre('validate', function computeHash() {
   if (this.content && !this.contentHash) {
     this.contentHash = crypto.createHash('sha256').update(String(this.content), 'utf8').digest('hex');
   }
-  next();
 });
 
 agreementSchema.index({ key: 1, organizationId: 1, version: 1 }, { unique: true });

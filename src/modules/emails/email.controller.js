@@ -32,6 +32,15 @@ const retryLog = asyncHandler(async (req, res) => {
   });
 });
 
+const deleteLog = asyncHandler(async (req, res) => {
+  const result = await emailService.deleteEmailLog(req.params.id, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Email log deleted',
+    data: result,
+  });
+});
+
 const previewBroadcast = asyncHandler(async (req, res) => {
   const preview = await emailService.previewBroadcast(req.body, req.user);
   ApiResponse.send(res, {
@@ -81,6 +90,7 @@ module.exports = {
   getHealth,
   listLogs,
   retryLog,
+  deleteLog,
   previewBroadcast,
   sendBroadcast,
   listBroadcasts,

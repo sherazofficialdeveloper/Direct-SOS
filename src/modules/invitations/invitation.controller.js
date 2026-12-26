@@ -49,6 +49,15 @@ const revokeInvitation = asyncHandler(async (req, res) => {
   });
 });
 
+const deleteInvitation = asyncHandler(async (req, res) => {
+  const result = await invitationService.deleteInvitation(req.params.id, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Invitation deleted',
+    data: result,
+  });
+});
+
 const verifyInvitation = asyncHandler(async (req, res) => {
   const result = await invitationService.verifyInvitationToken(req.query.token);
   ApiResponse.send(res, {
@@ -128,6 +137,7 @@ module.exports = {
   resendInvitation,
   resendAllPending,
   revokeInvitation,
+  deleteInvitation,
   verifyInvitation,
   acceptInvitation,
   landingPage,
