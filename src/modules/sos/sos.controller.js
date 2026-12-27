@@ -195,8 +195,19 @@ const pingLiveLocation = asyncHandler(async (req, res) => {
 });
 
 const stopLiveLocation = asyncHandler(async (req, res) => {
-  const sos = await sosService.stopLiveLocation(req.params.id, req.user);
+  const { reason, source } = req.body || {};
+  const sos = await sosService.stopLiveLocation(req.params.id, req.user, { reason, source });
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Live location stopped', data: { sos } });
+});
+
+const deleteLiveLocationHistory = asyncHandler(async (req, res) => {
+  const result = await sosService.deleteLiveLocationHistory(req.params.id, req.user);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'SOS GPS history deleted', data: result });
+});
+
+const listActiveSosLiveTracking = asyncHandler(async (req, res) => {
+  const sessions = await sosService.listActiveSosLiveTracking(req.query, req.user);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Active SOS live tracking retrieved', data: { sessions } });
 });
 
 const getLiveLocation = asyncHandler(async (req, res) => {
@@ -222,5 +233,7 @@ module.exports = {
   pingLiveLocation,
   stopLiveLocation,
   getLiveLocation,
+  deleteLiveLocationHistory,
+  listActiveSosLiveTracking,
   getSosReports,
 };

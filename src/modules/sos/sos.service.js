@@ -99,10 +99,21 @@ schedulerService.registerHandler(JOB_TYPE_LIVE_LOCATION_EXPIRY, expireLiveLocati
  * (e.g. the expiry job running after a manual stop already happened) is
  * a harmless no-op.
  */
-async function stopLiveLocationInternal(sosId, targetStatus) {
+async function stopLiveLocationInternal(sosId, targetStatus, actor = null, reason = '', source = '') {
+  const setFields = {
+    'liveLocation.status': targetStatus,
+    'liveLocation.stoppedAt': new Date(),
+    'liveLocation.stopReason': String(reason || '').trim(),
+    'liveLocation.stopSource': String(source || '').trim(),
+  };
+  if (actor) {
+    setFields['liveLocation.stoppedBy'] = actor._id || actor.id || null;
+    setFields['liveLocation.stoppedByName'] = actor.fullName || actor.username || actor.email || '';
+    setFields['liveLocation.stoppedByRole'] = actor.role || null;
+  }
   await Sos.updateOne(
     { _id: sosId, 'liveLocation.status': LIVE_LOCATION_STATUS.ACTIVE },
-    { $set: { 'liveLocation.status': targetStatus, 'liveLocation.stoppedAt': new Date() } }
+    { $set: setFields }
   );
   await schedulerService.cancelJobsForSos(JOB_TYPE_LIVE_LOCATION_EXPIRY, sosId);
 }
@@ -895,8 +906,8 @@ async function startLiveLocation(id, reqUser) {
   }
 
   const now = new Date();
-  const maxMinutes = Math.min(5, Math.max(1, Number(env.sos.liveLocationMaxDurationMinutes) || 5));
-  const expiresAt = new Date(now.getTime() + maxMinutes * 60 * 1000);
+  const maxHours = Math.max(1, Number(env.sos.liveLocationMaxDurationHours) || 3);
+  const expiresAt = new Date(now.getTime() + maxHours * 60 * 60 * 1000);
 
   const updated = await Sos.findOneAndUpdate(
     { _id: id, status: SOS_STATUS.ACTIVE, 'liveLocation.status': { $ne: LIVE_LOCATION_STATUS.ACTIVE } },
@@ -958,19 +969,136 @@ async function pingLiveLocation(id, reqUser, { latitude, longitude, accuracy, ca
  * SOS's own owner, it's recorded as user-stopped even if that user also
  * happens to hold the admin role; otherwise it's admin-stopped.
  */
-async function stopLiveLocation(id, reqUser) {
+async function stopLiveLocation(id, reqUser, { reason = '', source = '' } = {}) {
   const sos = await getSosOrThrow(id);
-  assertOwnerOrAdmin(sos.userId, reqUser, 'You do not have permission to stop this SOS live location');
+  const stoppedByOwner = String(sos.userId) === String(reqUser.id);
+  if (!stoppedByOwner) {
+    assertSameOrganization(reqUser, sos.organizationId);
+    if (reqUser.role === ROLES.ADMIN) {
+      // Authorized within organization scope
+    } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
+      const leaderGroups = [];
+      if (reqUser.collectionId) leaderGroups.push(String(reqUser.collectionId._id || reqUser.collectionId));
+      if (Array.isArray(reqUser.groupMemberships)) {
+        for (const m of reqUser.groupMemberships) {
+          const cid = m?.collectionId?._id || m?.collectionId;
+          if (cid) leaderGroups.push(String(cid));
+        }
+      }
+      if (!sos.collectionId || !leaderGroups.includes(String(sos.collectionId))) {
+        throw ApiError.forbidden('You do not have permission to stop sharing for an SOS outside your assigned groups');
+      }
+    } else {
+      throw ApiError.forbidden('You do not have permission to stop this SOS live location');
+    }
+  }
 
   if (sos.liveLocation.status !== LIVE_LOCATION_STATUS.ACTIVE) {
     throw ApiError.conflict('Live location is not currently active for this SOS');
   }
 
-  const stoppedByOwner = String(sos.userId) === String(reqUser.id);
   const targetStatus = stoppedByOwner ? LIVE_LOCATION_STATUS.STOPPED_BY_USER : LIVE_LOCATION_STATUS.STOPPED_BY_ADMIN;
+  const defaultReason = stoppedByOwner
+    ? 'Stopped by SOS owner'
+    : reqUser.role === ROLES.PEOPLE_LEADER
+      ? 'Stopped by People Leader'
+      : 'Stopped by administrator';
+  const defaultSource = stoppedByOwner
+    ? 'user_app'
+    : reqUser.role === ROLES.PEOPLE_LEADER
+      ? 'people_leader_app'
+      : 'admin_portal';
 
-  await stopLiveLocationInternal(id, targetStatus);
+  await stopLiveLocationInternal(
+    id,
+    targetStatus,
+    reqUser,
+    reason || defaultReason,
+    source || defaultSource
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id || reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: sos.organizationId || null,
+    action: 'sos.live_location.stop',
+    targetResource: 'Sos',
+    targetId: sos._id,
+    outcome: 'success',
+    metadata: {
+      targetUserId: String(sos.userId),
+      stoppedByRole: reqUser.role,
+      reason: reason || defaultReason,
+    },
+  });
+
   return getSosById(id, reqUser);
+}
+
+async function deleteLiveLocationHistory(id, reqUser) {
+  if (reqUser.role !== ROLES.ADMIN) {
+    throw ApiError.forbidden('Only authorized Admins can delete SOS GPS history');
+  }
+  const sos = await getSosOrThrow(id);
+  assertSameOrganization(reqUser, sos.organizationId);
+
+  const result = await LiveLocationUpdate.deleteMany({ sosId: sos._id });
+  await Sos.updateOne(
+    { _id: sos._id },
+    { $unset: { 'liveLocation.lastLocation': '' } }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id || reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: sos.organizationId || null,
+    action: 'sos.live_location.delete',
+    targetResource: 'Sos',
+    targetId: sos._id,
+    outcome: 'success',
+    metadata: {
+      targetUserId: String(sos.userId),
+      deletedPoints: result.deletedCount || 0,
+    },
+  });
+
+  return { deletedPoints: result.deletedCount || 0 };
+}
+
+async function listActiveSosLiveTracking(query = {}, reqUser) {
+  const filter = {
+    ...buildOrganizationFilter(resolveTenantScope(reqUser, query.organizationId)),
+    pendingDeletion: { $ne: true },
+    'liveLocation.status': LIVE_LOCATION_STATUS.ACTIVE,
+  };
+  if (reqUser.role === ROLES.USER) {
+    filter.userId = reqUser.id;
+  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    const leaderGroups = [];
+    if (reqUser.collectionId) leaderGroups.push(String(reqUser.collectionId));
+    if (Array.isArray(reqUser.groupMemberships)) {
+      for (const m of reqUser.groupMemberships) {
+        const cid = m?.collectionId?._id || m?.collectionId;
+        if (cid) leaderGroups.push(String(cid));
+      }
+    }
+    filter.collectionId = { $in: leaderGroups };
+  }
+
+  const activeList = await Sos.find(filter)
+    .populate('userId', 'fullName username email role')
+    .populate('collectionId', 'name')
+    .sort({ 'liveLocation.startedAt': -1 })
+    .limit(100);
+
+  const stillActive = [];
+  for (const s of activeList) {
+    await enforceLiveLocationExpiry(s);
+    if (s.liveLocation.status === LIVE_LOCATION_STATUS.ACTIVE) {
+      stillActive.push(s);
+    }
+  }
+  return stillActive;
 }
 
 /**
@@ -1029,6 +1157,8 @@ module.exports = {
   pingLiveLocation,
   stopLiveLocation,
   getLiveLocation,
+  deleteLiveLocationHistory,
+  listActiveSosLiveTracking,
   getMediaFileStream,
   getSosReports,
 };

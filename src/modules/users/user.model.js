@@ -117,6 +117,13 @@ const userSchema = new Schema(
       trim: true,
       default: null, // null means "use the global default template"
     },
+    mfa: {
+      enabled: { type: Boolean, default: false },
+      secretEncrypted: { type: String, default: null, select: false },
+      pendingSecretEncrypted: { type: String, default: null, select: false },
+      recoveryCodeHashes: { type: [String], default: [], select: false },
+      enabledAt: { type: Date, default: null },
+    },
     videoCallPreferenceEnabled: {
       type: Boolean,
       default: true,

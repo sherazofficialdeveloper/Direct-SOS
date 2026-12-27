@@ -263,7 +263,7 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     const startedAt = new Date(startRes.body.data.sos.liveLocation.startedAt).getTime();
     const expiresAt = new Date(startRes.body.data.sos.liveLocation.expiresAt).getTime();
     const diffMinutes = Math.round((expiresAt - startedAt) / 60000);
-    expect(diffMinutes).toBe(5);
+    expect(diffMinutes).toBe(180);
 
     // Disable Location Tracking for Org A
     const disableRes = await request(app)

@@ -288,6 +288,8 @@ function formatUserRecord(userDoc) {
   doc.displayRole = doc.role === ROLES.ADMIN ? 'Admin' : (hasBossRole ? 'People Leader' : 'User');
   doc.isMembershipOnly = !doc.adminCreated && !hasBossRole && doc.role !== ROLES.ADMIN;
   doc.canEditDelete = doc.adminCreated || hasBossRole;
+  doc.mfaEnabled = Boolean(doc.mfa?.enabled);
+  delete doc.mfa;
 
   return doc;
 }

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const logger = require('../../config/logger');
 const User = require('../users/user.model');
 const Collection = require('../collections/collection.model');
@@ -5,6 +6,8 @@ const notificationService = require('../notifications/notification.service');
 const pushTokenService = require('../notifications/pushToken.service');
 const pushProvider = require('../../services/push/push.provider');
 const emailProvider = require('../../services/email/email.provider');
+const Sos = require('./sos.model');
+const { retryWithBackoff } = require('../../utils/retryWithBackoff');
 const { setComponentStatus } = require('./component.util');
 const { COMPONENT_STATUS, COMPONENT_NAMES, SOS_TYPES } = require('../../constants/sosConstants');
 const { buildEmergencyLink } = require('./emergencyLink.service');
@@ -35,7 +38,15 @@ async function sendPushToRecipient(recipient, { title, body, data }) {
   await Promise.all(
     tokens.map(async (deviceToken) => {
       try {
-        const result = await pushProvider.sendToToken({ token: deviceToken.token, title, body, data });
+        const { result } = await retryWithBackoff(
+          () => pushProvider.sendToToken({ token: deviceToken.token, title, body, data }),
+          {
+            maxRetries: 2,
+            baseDelayMs: 100,
+            maxDelayMs: 1000,
+            isRetryable: (err) => err?.code !== pushProvider.INVALID_TOKEN_ERROR_CODE,
+          }
+        );
         if (result?.status === 'sent') anySucceeded = true;
       } catch (err) {
         if (err.code === pushProvider.INVALID_TOKEN_ERROR_CODE) {
@@ -110,21 +121,17 @@ async function dispatchEmail(sos, recipients, subject, renderedMessage) {
       });
       return;
     }
-    // SMTP can transiently time out during an emergency. Retry each
-    // recipient a small number of times before recording a final failure;
-    // this keeps email dispatch durable at the server without duplicating
-    // the client SOS queue or blocking the other channels.
     const sendWithRetry = async (recipient) => {
-      let lastError = null;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-          return await emailProvider.send({ to: recipient.email, subject, body: renderedMessage });
-        } catch (err) {
-          lastError = err;
-          if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+      const { result } = await retryWithBackoff(
+        () => emailProvider.send({ to: recipient.email, subject, body: renderedMessage }),
+        {
+          maxRetries: 2,
+          baseDelayMs: 150,
+          maxDelayMs: 1500,
+          isRetryable: (err) => err?.code !== 'EMAIL_INVALID_RECIPIENT',
         }
-      }
-      throw lastError || new Error('Email delivery failed');
+      );
+      return result;
     };
 
     const results = await Promise.allSettled(emailable.map(sendWithRetry));
@@ -254,6 +261,53 @@ async function dispatchSos(sos) {
   }
 
   await Promise.allSettled(dispatchTasks);
+
+  const dispatchedAt = new Date();
+  const createdMs = sos.createdAt ? new Date(sos.createdAt).getTime() : dispatchedAt.getTime();
+  const dispatchLatencyMs = Math.max(0, dispatchedAt.getTime() - createdMs);
+  if (!mongoose.isValidObjectId(sos._id) || mongoose.connection.readyState !== 1) {
+    return;
+  }
+  const refreshed = await Sos.findById(sos._id).select('components').lean();
+  const pushStatus = refreshed?.components?.push?.status;
+  const emailStatus = refreshed?.components?.email?.status;
+  const anyAccepted = [pushStatus, emailStatus].includes(COMPONENT_STATUS.SUCCESS);
+  const anyPending = [pushStatus, emailStatus].includes(COMPONENT_STATUS.UNKNOWN);
+  const deliveryState = anyAccepted
+    ? 'provider_accepted'
+    : anyPending
+      ? 'pending_retry'
+      : 'failed';
+
+  await Sos.updateOne(
+    { _id: sos._id },
+    {
+      $set: {
+        'dispatchMetrics.requestAcceptedAt': sos.createdAt || dispatchedAt,
+        'dispatchMetrics.dispatchedAt': dispatchedAt,
+        'dispatchMetrics.dispatchLatencyMs': dispatchLatencyMs,
+        'dispatchMetrics.deliveryState': deliveryState,
+        'dispatchMetrics.attempts': [
+          {
+            channel: 'push',
+            state: pushStatus === COMPONENT_STATUS.SUCCESS ? 'provider_accepted' : (pushStatus || 'failed'),
+            attemptCount: 1,
+            latencyMs: dispatchLatencyMs,
+            lastAttemptAt: dispatchedAt,
+            error: refreshed?.components?.push?.error || null,
+          },
+          {
+            channel: 'email',
+            state: emailStatus === COMPONENT_STATUS.SUCCESS ? 'provider_accepted' : (emailStatus || 'skipped'),
+            attemptCount: 1,
+            latencyMs: dispatchLatencyMs,
+            lastAttemptAt: dispatchedAt,
+            error: refreshed?.components?.email?.error || null,
+          },
+        ],
+      },
+    }
+  );
 }
 
 module.exports = { dispatchSos };

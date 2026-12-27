@@ -10,7 +10,7 @@ const httpStatus = require('../../constants/httpStatus');
  */
 const login = asyncHandler(async (req, res) => {
   const { identifier, password, role: selectedRole, device, deviceInfo, organizationId, organizationCode } = req.body;
-  const { token, user, collection, organization, organizationFeatures } = await authService.login(
+  const result = await authService.login(
     identifier,
     password,
     selectedRole,
@@ -18,10 +18,67 @@ const login = asyncHandler(async (req, res) => {
     { organizationId, organizationCode }
   );
 
-  ApiResponse.send(res, {
+  if (result.mfaRequired) {
+    return ApiResponse.send(res, {
+      statusCode: httpStatus.OK,
+      message: 'MFA verification required',
+      data: result,
+    });
+  }
+
+  return ApiResponse.send(res, {
     statusCode: httpStatus.OK,
     message: 'Login successful',
-    data: { token, user, collection, organization, organizationFeatures },
+    data: {
+      token: result.token,
+      user: result.user,
+      collection: result.collection,
+      organization: result.organization,
+      organizationFeatures: result.organizationFeatures,
+    },
+  });
+});
+
+const enrollMfa = asyncHandler(async (req, res) => {
+  const result = await authService.enrollMfa(req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'MFA enrollment initialized',
+    data: result,
+  });
+});
+
+const verifyMfaEnrollment = asyncHandler(async (req, res) => {
+  const result = await authService.verifyMfaEnrollment(req.user, req.body.code);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'MFA enabled',
+    data: result,
+  });
+});
+
+const verifyMfaChallenge = asyncHandler(async (req, res) => {
+  const { mfaChallengeToken, code, device, deviceInfo } = req.body;
+  const result = await authService.verifyMfaChallenge(mfaChallengeToken, code, device || deviceInfo || null);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'MFA login successful',
+    data: {
+      token: result.token,
+      user: result.user,
+      collection: result.collection,
+      organization: result.organization,
+      organizationFeatures: result.organizationFeatures,
+    },
+  });
+});
+
+const disableMfa = asyncHandler(async (req, res) => {
+  const result = await authService.disableMfa(req.user, req.body.password, req.body.code);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'MFA disabled',
+    data: result,
   });
 });
 
@@ -75,4 +132,14 @@ const resetPassword = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { login, getMe, logout, forgotPassword, resetPassword };
+module.exports = {
+  login,
+  getMe,
+  logout,
+  forgotPassword,
+  resetPassword,
+  enrollMfa,
+  verifyMfaEnrollment,
+  verifyMfaChallenge,
+  disableMfa,
+};

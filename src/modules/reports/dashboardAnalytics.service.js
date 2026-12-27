@@ -83,7 +83,7 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     deletedAt: null,
     pendingDeletion: { $ne: true },
   };
-  if (!isAdmin) {
+  if (!isAdmin && leaderGroupIds.length > 0) {
     baseUserFilter.role = ROLES.USER;
     baseUserFilter.$or = [
       { collectionId: { $in: leaderGroupIds } },
@@ -94,7 +94,7 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   const groupFilter = {
     ...orgFilter,
     pendingDeletion: { $ne: true },
-    ...(!isAdmin ? { _id: { $in: leaderGroupIds } } : {}),
+    ...(!isAdmin && leaderGroupIds.length > 0 ? { _id: { $in: leaderGroupIds } } : {}),
   };
 
   // Organization summary (Super Admin only)
@@ -129,23 +129,21 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   const [totalUsers, activeUsers, totalPeopleLeaders, totalGroups] = await Promise.all([
     User.countDocuments({ ...baseUserFilter, role: ROLES.USER }),
     User.countDocuments({ ...baseUserFilter, role: ROLES.USER, status: USER_STATUS.ACTIVE }),
-    isAdmin
-      ? User.countDocuments({ ...orgFilter, role: ROLES.PEOPLE_LEADER, deletedAt: null, pendingDeletion: { $ne: true } })
-      : Promise.resolve(0),
+    User.countDocuments({ ...orgFilter, role: ROLES.PEOPLE_LEADER, deletedAt: null, pendingDeletion: { $ne: true } }),
     Collection.countDocuments(groupFilter),
   ]);
 
   // Scoped user IDs for People Leader incident/check-in/consent queries
   let scopedUserIds = null;
   if (!isAdmin) {
-    const leaderUsers = await User.find(baseUserFilter).select('_id').lean();
+    const leaderUsers = await User.find({ ...baseUserFilter, role: ROLES.USER }).select('_id').lean();
     scopedUserIds = leaderUsers.map((u) => u._id);
   }
 
   const sosFilter = {
     ...orgFilter,
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}),
+    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
   };
 
   const checkInFilter = {
@@ -157,13 +155,13 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   const welfareFilter = {
     ...orgFilter,
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}),
+    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
   };
 
   const yellowFilter = {
     ...orgFilter,
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}),
+    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
   };
 
   const [

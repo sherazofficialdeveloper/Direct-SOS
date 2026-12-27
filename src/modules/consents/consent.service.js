@@ -4,6 +4,7 @@ const ConsentRecord = require('./consentRecord.model');
 const AppAccessException = require('./appAccessException.model');
 const { EXCEPTION_STATUS } = require('./appAccessException.model');
 const User = require('../users/user.model');
+const Organization = require('../organizations/organization.model');
 const AuditLog = require('../audit/auditLog.model');
 const auditService = require('../audit/audit.service');
 const storageProvider = require('../../services/storage/storage.provider');
@@ -292,6 +293,13 @@ async function grantAppAccessException({ userId, reason, agreementKey = 'locatio
   }
 
   assertLeaderCanManageUser(reqUser, targetUser);
+
+  if (targetUser.organizationId) {
+    const org = await Organization.findById(targetUser.organizationId).select('features').lean();
+    if (org && org.features?.locationTracking?.enabled === false) {
+      throw ApiError.badRequest('Location Tracking is disabled for this organization. Enable Location Tracking before granting an exception.');
+    }
+  }
 
   const existingActive = await AppAccessException.findOne({
     userId: targetUser._id,

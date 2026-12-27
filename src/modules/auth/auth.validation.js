@@ -45,4 +45,35 @@ const resetPasswordValidation = [
     .withMessage('Password must be between 8 and 128 characters'),
 ];
 
-module.exports = { loginValidation, forgotPasswordValidation, resetPasswordValidation };
+const mfaCodeValidation = [
+  body('code')
+    .trim()
+    .notEmpty()
+    .withMessage('Verification code is required')
+    .isLength({ min: 6, max: 16 })
+    .withMessage('Invalid verification code format'),
+];
+
+const mfaVerifyChallengeValidation = [
+  body('mfaChallengeToken')
+    .trim()
+    .notEmpty()
+    .withMessage('MFA challenge token is required'),
+  ...mfaCodeValidation,
+];
+
+const mfaDisableValidation = [
+  body('password')
+    .notEmpty()
+    .withMessage('Password is required'),
+  ...mfaCodeValidation,
+];
+
+module.exports = {
+  loginValidation,
+  forgotPasswordValidation,
+  resetPasswordValidation,
+  mfaCodeValidation,
+  mfaVerifyChallengeValidation,
+  mfaDisableValidation,
+};

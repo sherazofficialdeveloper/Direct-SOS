@@ -27,6 +27,7 @@ router.use(authenticate);
 
 router.post('/', createSosValidation, validateRequest, sosController.createSos);
 router.get('/', listSosValidation, validateRequest, sosController.listSos);
+router.get('/live-location/active', sosController.listActiveSosLiveTracking);
 router.get('/reports', reportQueryValidation, validateRequest, sosController.getSosReports);
 router.post('/:id/dispatch', sosIdParamValidation, validateRequest, sosController.dispatchSosAfterPersistence);
 router.get('/:id', sosIdParamValidation, validateRequest, sosController.getSos);
@@ -62,5 +63,6 @@ router.post('/:id/live-location/start', sosIdParamValidation, validateRequest, s
 router.post('/:id/live-location/ping', liveLocationPingValidation, validateRequest, sosController.pingLiveLocation);
 router.post('/:id/live-location/stop', sosIdParamValidation, validateRequest, sosController.stopLiveLocation);
 router.get('/:id/live-location', getLiveLocationValidation, validateRequest, sosController.getLiveLocation);
+router.delete('/:id/live-location', authorize(ROLES.ADMIN), sosIdParamValidation, validateRequest, sosController.deleteLiveLocationHistory);
 
 module.exports = router;

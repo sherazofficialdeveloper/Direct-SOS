@@ -204,6 +204,7 @@ async function handleLoginDevice({ user, deviceInfo }) {
   device.lastUserEmail = user.email;
 
   const existingAssoc = device.associatedUsers.find((assoc) => String(assoc.userId) === String(user._id));
+  const wasStayConfirmed = Boolean(existingAssoc?.stayConfirmed);
   if (existingAssoc) {
     existingAssoc.userName = user.username;
     existingAssoc.userEmail = user.email;
@@ -219,6 +220,7 @@ async function handleLoginDevice({ user, deviceInfo }) {
       firstLoginAt: now,
       lastLoginAt: now,
       loginCount: 1,
+      stayConfirmed: false,
     });
   }
 
@@ -237,12 +239,22 @@ async function handleLoginDevice({ user, deviceInfo }) {
     occurredAt: now,
   });
 
-  if (isCrossAccount) {
+  if (isCrossAccount || !wasStayConfirmed) {
     await notifySuperAdminsOfDeviceEvent({
-      eventType: DEVICE_EVENT_TYPES.CROSS_ACCOUNT_LOGIN,
+      eventType,
       device,
       user,
       occurredAt: now,
+    });
+    wsHub.broadcastEvent({
+      eventType: 'device_login',
+      eventId: `device_login:${device._id}:${now.getTime()}`,
+      payload: {
+        deviceId: device.deviceId,
+        userId: String(user._id),
+        status: device.status,
+        isCrossAccount,
+      },
     });
   }
 
@@ -341,6 +353,14 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
     device.blockedAt = now;
     device.blockedBy = actor._id || actor.id;
     device.blockReason = String(reason || '').trim();
+    if (Array.isArray(device.associatedUsers)) {
+      device.associatedUsers.forEach((assoc) => {
+        assoc.stayConfirmed = false;
+      });
+    }
+    if (device.lastUserId) {
+      await User.updateOne({ _id: device.lastUserId }, { $inc: { tokenVersion: 1 } });
+    }
   } else {
     device.reactivatedAt = now;
     device.reactivatedBy = actor._id || actor.id;
@@ -384,6 +404,10 @@ async function markDeviceStay(id, actor) {
   device.reactivatedAt = now;
   device.reactivatedBy = actor._id || actor.id;
   device.lastActivityAt = now;
+  if (device.lastUserId && Array.isArray(device.associatedUsers)) {
+    const assoc = device.associatedUsers.find((a) => String(a.userId) === String(device.lastUserId));
+    if (assoc) assoc.stayConfirmed = true;
+  }
   await device.save();
 
   await DeviceLoginEvent.create({

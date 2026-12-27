@@ -10,6 +10,7 @@ router.post('/', yellowCodeController.createYellowCode);
 router.post('/proximity-check', yellowCodeController.checkProximity);
 router.get('/active-geofences', yellowCodeController.getActiveGeofences);
 router.post('/geofence-events', yellowCodeController.recordGeofenceEvent);
+router.get('/geofence-events', yellowCodeController.listGeofenceEvents);
 router.get('/', yellowCodeController.listYellowCodes);
 router.get('/:id', yellowCodeController.getYellowCode);
 

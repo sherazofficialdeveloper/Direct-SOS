@@ -32,6 +32,7 @@ const liveLocationUpdateSchema = new Schema(
     source: { type: String, default: null },
   },
   {
+    collection: 'SOSLiveLocations',
     timestamps: true,
     toJSON: {
       transform(doc, ret) {

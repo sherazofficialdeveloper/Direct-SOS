@@ -39,7 +39,7 @@ const getYellowCode = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createYellowCode, checkProximity, listYellowCodes, getYellowCode };
+
 const getActiveGeofences = asyncHandler(async (req, res) => {
   const geofences = await yellowCodeService.getActiveGeofencesForUser(req.user);
   ApiResponse.send(res, {
@@ -58,5 +58,22 @@ const recordGeofenceEvent = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createYellowCode, checkProximity, getActiveGeofences, recordGeofenceEvent, listYellowCodes, getYellowCode };
+const listGeofenceEvents = asyncHandler(async (req, res) => {
+  const { events, meta } = await yellowCodeService.listGeofenceEvents(req.query, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Yellow Code geofence events retrieved',
+    data: { events, meta },
+  });
+});
+
+module.exports = {
+  createYellowCode,
+  checkProximity,
+  listYellowCodes,
+  getYellowCode,
+  getActiveGeofences,
+  recordGeofenceEvent,
+  listGeofenceEvents,
+};
 

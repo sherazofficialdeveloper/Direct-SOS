@@ -54,6 +54,10 @@ async function authenticate(req, res, next) {
       throw ApiError.unauthorized('Invalid or expired authentication token');
     }
 
+    if (payload?.purpose === 'mfa_challenge') {
+      throw ApiError.unauthorized('MFA verification required');
+    }
+
     const user = await User.findById(payload.sub)
       .populate('organizationId', 'name code status features')
       .populate('collectionId', 'name type emergencyCallNumber organizationId')

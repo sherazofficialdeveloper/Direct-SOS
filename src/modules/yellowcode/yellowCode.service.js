@@ -101,6 +101,18 @@ async function checkProximity(reqUser, { latitude, longitude }) {
         }
         await code.save();
 
+        await YellowCodeGeofenceEvent.create({
+          yellowCodeId: code._id,
+          collectionId: code.collectionId || null,
+          organizationId: code.organizationId || null,
+          userId: reqUser.id,
+          eventType: GEOFENCE_EVENT_TYPES.ENTER,
+          occurredAt: now,
+          eventAt: now,
+          notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SENT,
+          source: 'foreground_gps',
+        });
+
         const title = `Yellow Code (${code.riskLevel} Risk) Nearby`;
         const body = `${code.address || 'Marked location'} · ${Math.round(distance)}m away${code.notes ? ` — ${code.notes}` : ''}`;
 
@@ -146,6 +158,19 @@ async function checkProximity(reqUser, { latitude, longitude }) {
       existingTrack.insideGeofence = false;
       existingTrack.lastDistanceMeters = Math.round(distance);
       await code.save();
+
+      const exitAt = new Date();
+      await YellowCodeGeofenceEvent.create({
+        yellowCodeId: code._id,
+        collectionId: code.collectionId || null,
+        organizationId: code.organizationId || null,
+        userId: reqUser.id,
+        eventType: GEOFENCE_EVENT_TYPES.EXIT,
+        occurredAt: exitAt,
+        eventAt: exitAt,
+        notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SENT,
+        source: 'foreground_gps',
+      });
     }
   }
 
@@ -298,9 +323,11 @@ async function recordGeofenceEvent(reqUser, body = {}) {
   const event = await YellowCodeGeofenceEvent.create({
     yellowCodeId: code._id,
     collectionId: code.collectionId || null,
+    organizationId: code.organizationId || null,
     userId: reqUser.id,
     eventType,
     occurredAt: eventTime,
+    eventAt: eventTime,
     notificationStatus: safeStatus,
     source: source === 'foreground_gps' ? 'foreground_gps' : 'android_geofence',
   });
@@ -312,6 +339,43 @@ async function recordGeofenceEvent(reqUser, body = {}) {
   };
 }
 
+async function listGeofenceEvents(query = {}, reqUser) {
+  const { page, limit, skip } = parsePagination(query);
+  const filter = {
+    ...buildOrganizationFilter(resolveTenantScope(reqUser, query.organizationId)),
+  };
+
+  if (reqUser.role === ROLES.USER) {
+    filter.userId = reqUser.id;
+  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    const groupIds = getUserCollectionIds(reqUser);
+    filter.collectionId = query.groupId && groupIds.includes(String(query.groupId))
+      ? query.groupId
+      : { $in: groupIds };
+  } else if (query.groupId) {
+    filter.collectionId = query.groupId;
+  }
+
+  if (query.yellowCodeId) {
+    filter.yellowCodeId = query.yellowCodeId;
+  }
+
+  const [events, total] = await Promise.all([
+    YellowCodeGeofenceEvent.find(filter)
+      .populate('yellowCodeId', 'riskLevel address notes')
+      .populate('userId', 'fullName username role')
+      .sort({ occurredAt: -1 })
+      .skip(skip)
+      .limit(limit),
+    YellowCodeGeofenceEvent.countDocuments(filter),
+  ]);
+
+  return {
+    events,
+    meta: buildPaginationMeta({ page, limit, total }),
+  };
+}
+
 module.exports = {
   GEOFENCE_RADIUS_METERS,
   haversineMeters,
@@ -319,6 +383,7 @@ module.exports = {
   checkProximity,
   getActiveGeofencesForUser,
   recordGeofenceEvent,
+  listGeofenceEvents,
   listYellowCodes,
   getYellowCodeById,
 };

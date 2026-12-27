@@ -6,6 +6,7 @@ const compression = require('compression');
 
 const env = require('./config/env');
 const requestLogger = require('./middlewares/requestLogger');
+const { correlationIdMiddleware } = require('./middlewares/requestLogger');
 const { apiLimiter } = require('./middlewares/rateLimiter');
 const notFoundHandler = require('./middlewares/notFoundHandler');
 const errorHandler = require('./middlewares/errorHandler');
@@ -16,6 +17,7 @@ const app = express();
 // Trust the first proxy hop (e.g. load balancer) so req.ip / rate limiting
 // and secure cookies behave correctly in production.
 app.set('trust proxy', 1);
+app.use(correlationIdMiddleware);
 
 // --- Security & parsing middleware ---
 // The only deviation from helmet's defaults: allow the public emergency

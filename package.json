@@ -43,5 +43,12 @@
     "mongodb-memory-server": "^9.4.1",
     "nodemon": "^3.1.4",
     "supertest": "^7.0.0"
+  },
+  "overrides": {
+    "unzipper": "^0.12.5",
+    "rimraf": "^6.1.6",
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.28",
+    "uuid": "^11.1.1"
   }
 }

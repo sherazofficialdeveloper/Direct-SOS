@@ -53,12 +53,26 @@ function normalizeError(err) {
   return ApiError.internal(actualMessage || 'The server could not complete that request.');
 }
 
+function categorizeStatus(statusCode) {
+  if (statusCode === 401) return 'authentication';
+  if (statusCode === 403) return 'authorization';
+  if (statusCode === 404) return 'not_found';
+  if (statusCode === 409) return 'conflict';
+  if (statusCode === 429) return 'rate_limit';
+  if (statusCode >= 503) return 'external_dependency';
+  if (statusCode >= 500) return 'internal';
+  return 'validation';
+}
+
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, next) {
   const apiError = normalizeError(err);
   const isServerError = apiError.statusCode >= 500;
+  const category = categorizeStatus(apiError.statusCode);
 
   logger.error(err.message, {
+    requestId: req.requestId || null,
+    category,
     statusCode: apiError.statusCode,
     path: (req.originalUrl || '').split('?')[0],
     method: req.method,
@@ -69,7 +83,9 @@ function errorHandler(err, req, res, next) {
   const responseBody = {
     success: false,
     message: apiError.message,
+    requestId: req.requestId || undefined,
     error: {
+      category,
       ...(apiError.details ? { details: apiError.details } : {}),
       // Stack traces and internal details never go to the client,
       // even in development, to keep behavior predictable.

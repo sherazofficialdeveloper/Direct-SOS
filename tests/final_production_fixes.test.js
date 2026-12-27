@@ -153,6 +153,28 @@ describe('Final Production Readiness Fixes', () => {
       maxAttempts: 3,
     });
 
+    const log2 = await EmailLog.create({
+      organizationId: org._id,
+      category: 'invitation',
+      recipientEmail: 'log2@testorg.example',
+      subject: 'Test Subject 2',
+      provider: 'resend',
+      status: 'failed',
+      attemptCount: 1,
+      maxAttempts: 3,
+    });
+
+    const regularUser = new User({
+      username: 'regular1',
+      mobileNumber: '+61400333000',
+      role: ROLES.USER,
+      organizationId: org._id,
+      status: 'active',
+    });
+    await regularUser.setPassword('Password123!');
+    await regularUser.save();
+    const userToken = generateToken({ sub: regularUser._id.toString(), role: regularUser.role, organizationId: org._id.toString() });
+
     const user = new User({
       username: 'leader1',
       mobileNumber: '+61400333001',
@@ -166,15 +188,22 @@ describe('Final Production Readiness Fixes', () => {
 
     await request(app)
       .delete(`/api/emails/logs/${log._id}`)
-      .set('Authorization', `Bearer ${leaderToken}`)
+      .set('Authorization', `Bearer ${userToken}`)
       .expect(403);
 
     await request(app)
       .delete(`/api/emails/logs/${log._id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${leaderToken}`)
       .expect(200);
 
     expect(await EmailLog.findById(log._id)).toBeNull();
+
+    await request(app)
+      .delete(`/api/emails/logs/${log2._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    expect(await EmailLog.findById(log2._id)).toBeNull();
   });
 
   test('forgot-password and reset-password update password, prevent token reuse, and invalidate old JWTs', async () => {

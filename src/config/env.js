@@ -64,7 +64,8 @@ const env = {
 
   sos: {
     liveLocationMaxDurationHours: parseInt(process.env.LIVE_LOCATION_MAX_DURATION_HOURS, 10) || 3,
-    liveLocationMaxDurationMinutes: Math.min(5, Math.max(1, parseInt(process.env.LIVE_LOCATION_MAX_DURATION_MINUTES, 10) || 5)),
+    liveLocationMaxDurationMinutes: Math.max(1, parseInt(process.env.LIVE_LOCATION_MAX_DURATION_MINUTES, 10) || 180),
+    normalTrackingMaxDurationMinutes: 5,
   },
 
   // How often the durable scheduler polls for due jobs (SOS activation,
@@ -90,19 +91,33 @@ const env = {
       : undefined,
   },
 
-  email: {
-    provider: process.env.EMAIL_PROVIDER || (process.env.RESEND_API_KEY ? 'resend' : 'smtp'),
-    host: process.env.EMAIL_HOST || (
-      /@gmail\.com$/i.test(process.env.EMAIL_USER || '') ? 'smtp.gmail.com' : undefined
-    ),
-    port: parseInt(process.env.EMAIL_PORT, 10) || 587,
-    user: process.env.EMAIL_USER,
-    password: process.env.EMAIL_PASSWORD,
-    from: process.env.EMAIL_FROM || process.env.EMAIL_USER || undefined,
-    resendApiKey: process.env.RESEND_API_KEY,
-    resendBaseUrl: process.env.RESEND_BASE_URL || 'https://api.resend.com',
-    resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET || undefined,
-  },
+  email: (() => {
+    const host = process.env.EMAIL_HOST || process.env.SMTP_HOST || (
+      /@gmail\.com$/i.test(process.env.EMAIL_USER || process.env.SMTP_USER || '') ? 'smtp.gmail.com' : undefined
+    );
+    const port = parseInt(process.env.EMAIL_PORT || process.env.SMTP_PORT, 10) || 587;
+    const user = process.env.EMAIL_USER || process.env.SMTP_USER;
+    const password = process.env.EMAIL_PASSWORD || process.env.EMAIL_PASS || process.env.SMTP_PASSWORD || process.env.SMTP_PASS;
+    const from = process.env.EMAIL_FROM || process.env.SMTP_FROM || user || undefined;
+    const resendApiKey = process.env.RESEND_API_KEY;
+    const requestedProvider = String(process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+    const smtpConfigured = Boolean(host && user && password);
+    const resendConfigured = Boolean(resendApiKey && from);
+    const provider = (requestedProvider === 'smtp' && !smtpConfigured && resendConfigured)
+      ? 'resend'
+      : (requestedProvider || (resendApiKey ? 'resend' : 'smtp'));
+    return {
+      provider,
+      host,
+      port,
+      user,
+      password,
+      from,
+      resendApiKey,
+      resendBaseUrl: process.env.RESEND_BASE_URL || 'https://api.resend.com',
+      resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET || undefined,
+    };
+  })(),
 
   storage: {
     provider: storageProvider,

@@ -174,7 +174,15 @@ async function resolveBroadcastRecipients(payload, reqUser) {
     targetOrgId = reqUser.organizationId;
     const permittedGroups = getLeaderGroupIds(reqUser);
     if (permittedGroups.length === 0) {
-      throw ApiError.forbidden('People Leader has no assigned groups');
+      const orgDoc = targetOrgId ? await Organization.findById(targetOrgId).select('name').lean() : null;
+      return {
+        scope: 'groups',
+        organizationId: targetOrgId,
+        organizationName: orgDoc?.name || 'Direct SOS',
+        recipientRoles,
+        groupIds: [],
+        recipients: [],
+      };
     }
     if (groupIds.length > 0) {
       const unauthorizedGroup = groupIds.some((gid) => !permittedGroups.includes(gid));
@@ -580,12 +588,17 @@ function getProviderHealth(reqUser) {
 }
 
 async function deleteEmailLog(logId, reqUser) {
-  if (reqUser.role !== ROLES.ADMIN) {
-    throw ApiError.forbidden('Only Super Admin can delete email delivery logs');
+  if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
+    throw ApiError.forbidden('Only Super Admin or People Leaders can delete email delivery logs');
   }
   const log = await EmailLog.findById(logId);
   if (!log) {
     throw ApiError.notFound('Email log not found');
+  }
+  if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    if (!log.organizationId || String(log.organizationId) !== String(reqUser.organizationId)) {
+      throw ApiError.forbidden('Cannot delete email logs from another organization');
+    }
   }
 
   const snapshot = {

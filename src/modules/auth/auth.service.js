@@ -6,7 +6,16 @@ const Organization = require('../organizations/organization.model');
 const { ORGANIZATION_STATUS } = require('../organizations/organization.model');
 const ApiError = require('../../utils/ApiError');
 const env = require('../../config/env');
-const { generateToken } = require('../../utils/jwt');
+const { generateToken, verifyToken } = require('../../utils/jwt');
+const {
+  generateTotpSecret,
+  buildOtpAuthUrl,
+  verifyTotpCode,
+  encryptSecret,
+  decryptSecret,
+  hashRecoveryCode,
+  generateRecoveryCodes,
+} = require('../../utils/totp');
 const { USER_STATUS } = require('../../constants/sosConstants');
 const { ROLES } = require('../../constants/roles');
 const { formatUserRecord } = require('../users/user.service');
@@ -49,6 +58,16 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
 
   const isPasswordValid = await user.comparePassword(plainPassword);
   if (!isPasswordValid) {
+    void auditService.recordAuditEvent({
+      actorId: user._id,
+      actorRole: user.role,
+      organizationId: user.organizationId?._id || user.organizationId || null,
+      action: 'auth.login.failed',
+      targetResource: 'User',
+      targetId: user._id,
+      outcome: 'failure',
+      metadata: { reason: 'invalid_password' },
+    });
     throw ApiError.unauthorized('Invalid credentials');
   }
 
@@ -113,6 +132,32 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
     }
   }
 
+  if (user.mfa?.enabled) {
+    const mfaChallengeToken = generateToken(
+      {
+        sub: user._id.toString(),
+        purpose: 'mfa_challenge',
+        tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0,
+        ...(userOrgId ? { organizationId: userOrgId } : {}),
+      },
+      { expiresIn: '5m' }
+    );
+    void auditService.recordAuditEvent({
+      actorId: user._id,
+      actorRole: user.role,
+      organizationId: userOrgId || null,
+      action: 'auth.mfa.challenge',
+      targetResource: 'User',
+      targetId: user._id,
+      outcome: 'success',
+    });
+    return { mfaRequired: true, mfaChallengeToken };
+  }
+
+  return completeAuthenticatedSession(user, orgDoc, userOrgId, deviceInfo);
+}
+
+async function completeAuthenticatedSession(user, orgDoc, userOrgId, deviceInfo = null) {
   const device = await deviceService.handleLoginDevice({ user, deviceInfo });
 
   const token = generateToken({
@@ -173,6 +218,177 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
     : await consentService.getUserConsentStatus(user._id, userOrgId || null);
 
   return { token, user: userObj, collection, organization, organizationFeatures, consentStatus };
+}
+
+async function enrollMfa(reqUser) {
+  const user = await User.findById(reqUser.id).select('+mfa.secretEncrypted +mfa.pendingSecretEncrypted');
+  if (!user) throw ApiError.notFound('User not found');
+
+  const secret = generateTotpSecret();
+  const encrypted = encryptSecret(secret, env.credentialEncryptionKey);
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { 'mfa.pendingSecretEncrypted': encrypted } }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.mfa.enroll_initiated',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  const label = user.email || user.username;
+  return {
+    secret,
+    otpauthUrl: buildOtpAuthUrl({ label, secret }),
+  };
+}
+
+async function verifyMfaEnrollment(reqUser, code) {
+  const user = await User.findById(reqUser.id).select('+mfa.pendingSecretEncrypted +mfa.secretEncrypted +mfa.recoveryCodeHashes');
+  if (!user) throw ApiError.notFound('User not found');
+
+  const pendingSecret = decryptSecret(user.mfa?.pendingSecretEncrypted, env.credentialEncryptionKey);
+  if (!pendingSecret) {
+    throw ApiError.badRequest('No pending MFA enrollment found');
+  }
+  if (!verifyTotpCode(pendingSecret, code)) {
+    throw ApiError.unauthorized('Invalid verification code');
+  }
+
+  const { plain, hashes } = generateRecoveryCodes(8);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        'mfa.enabled': true,
+        'mfa.secretEncrypted': user.mfa.pendingSecretEncrypted,
+        'mfa.pendingSecretEncrypted': null,
+        'mfa.recoveryCodeHashes': hashes,
+        'mfa.enabledAt': new Date(),
+      },
+    }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.mfa.enabled',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  return { enabled: true, recoveryCodes: plain };
+}
+
+async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
+  let payload;
+  try {
+    payload = verifyToken(mfaChallengeToken);
+  } catch (_) {
+    throw ApiError.unauthorized('Invalid or expired MFA challenge');
+  }
+  if (payload?.purpose !== 'mfa_challenge' || !payload?.sub) {
+    throw ApiError.unauthorized('Invalid MFA challenge token');
+  }
+
+  const user = await User.findById(payload.sub)
+    .select('+mfa.secretEncrypted +mfa.recoveryCodeHashes')
+    .populate('organizationId', 'name code status features');
+  if (!user || user.status !== USER_STATUS.ACTIVE || !user.mfa?.enabled) {
+    throw ApiError.unauthorized('MFA verification failed');
+  }
+  const dbTokenVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+  if ((typeof payload.tokenVersion === 'number' ? payload.tokenVersion : 0) !== dbTokenVersion) {
+    throw ApiError.unauthorized('MFA challenge has been revoked');
+  }
+
+  const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
+  const totpValid = Boolean(secret && verifyTotpCode(secret, code));
+  let usedRecovery = false;
+
+  if (!totpValid) {
+    const codeHash = hashRecoveryCode(code);
+    const idx = (user.mfa?.recoveryCodeHashes || []).indexOf(codeHash);
+    if (idx === -1) {
+      await auditService.recordAuditEvent({
+        actorId: user._id,
+        actorRole: user.role,
+        organizationId: user.organizationId?._id || user.organizationId || null,
+        action: 'auth.mfa.failed',
+        targetResource: 'User',
+        targetId: user._id,
+        outcome: 'failure',
+      });
+      throw ApiError.unauthorized('Invalid MFA verification code');
+    }
+    usedRecovery = true;
+    const updatedHashes = [...user.mfa.recoveryCodeHashes];
+    updatedHashes.splice(idx, 1);
+    await User.updateOne({ _id: user._id }, { $set: { 'mfa.recoveryCodeHashes': updatedHashes } });
+  }
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId?._id || user.organizationId || null,
+    action: usedRecovery ? 'auth.mfa.recovery_used' : 'auth.mfa.verify',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  const orgDoc = user.organizationId && typeof user.organizationId === 'object' ? user.organizationId : null;
+  const userOrgId = orgDoc?._id ? orgDoc._id.toString() : (user.organizationId ? user.organizationId.toString() : null);
+  return completeAuthenticatedSession(user, orgDoc, userOrgId, deviceInfo);
+}
+
+async function disableMfa(reqUser, password, code) {
+  const user = await User.findById(reqUser.id).select('+passwordHash +mfa.secretEncrypted +mfa.recoveryCodeHashes');
+  if (!user) throw ApiError.notFound('User not found');
+
+  const pwValid = await user.comparePassword(password);
+  if (!pwValid) throw ApiError.unauthorized('Invalid credentials');
+  if (!user.mfa?.enabled) throw ApiError.badRequest('MFA is not enabled');
+
+  const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
+  const totpValid = Boolean(secret && verifyTotpCode(secret, code));
+  const codeHash = hashRecoveryCode(code);
+  const recoveryValid = (user.mfa?.recoveryCodeHashes || []).includes(codeHash);
+  if (!totpValid && !recoveryValid) {
+    throw ApiError.unauthorized('Invalid MFA verification code');
+  }
+
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        'mfa.enabled': false,
+        'mfa.secretEncrypted': null,
+        'mfa.pendingSecretEncrypted': null,
+        'mfa.recoveryCodeHashes': [],
+        'mfa.enabledAt': null,
+      },
+    }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.mfa.disabled',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  return { enabled: false };
 }
 
 async function logout(user, deviceId) {
@@ -283,4 +499,13 @@ async function resetPassword(rawToken, newPassword) {
   return { reset: true };
 }
 
-module.exports = { login, logout, requestPasswordReset, resetPassword };
+module.exports = {
+  login,
+  logout,
+  requestPasswordReset,
+  resetPassword,
+  enrollMfa,
+  verifyMfaEnrollment,
+  verifyMfaChallenge,
+  disableMfa,
+};

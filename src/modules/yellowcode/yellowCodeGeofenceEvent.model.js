@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { YELLOW_CODE_EVENT_TTL_SECONDS } = require('../../constants/retention');
 
 const { Schema } = mongoose;
 
@@ -30,6 +31,7 @@ const yellowCodeGeofenceEventSchema = new Schema(
       required: true,
     },
     occurredAt: { type: Date, default: Date.now, required: true },
+    eventAt: { type: Date, default: Date.now, required: true },
     notificationStatus: {
       type: String,
       enum: Object.values(GEOFENCE_NOTIFICATION_STATUS),
@@ -40,8 +42,10 @@ const yellowCodeGeofenceEventSchema = new Schema(
       enum: ['android_geofence', 'foreground_gps'],
       default: 'android_geofence',
     },
+    createdAt: { type: Date, default: Date.now, required: true },
   },
   {
+    collection: 'YellowCodeEvents',
     timestamps: true,
     toJSON: {
       transform(doc, ret) {
@@ -57,6 +61,7 @@ const yellowCodeGeofenceEventSchema = new Schema(
 yellowCodeGeofenceEventSchema.index({ yellowCodeId: 1, userId: 1, occurredAt: -1 });
 yellowCodeGeofenceEventSchema.index({ organizationId: 1, occurredAt: -1 });
 yellowCodeGeofenceEventSchema.index({ collectionId: 1, occurredAt: -1 });
+yellowCodeGeofenceEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: YELLOW_CODE_EVENT_TTL_SECONDS });
 
 const YellowCodeGeofenceEvent = mongoose.model('YellowCodeGeofenceEvent', yellowCodeGeofenceEventSchema);
 

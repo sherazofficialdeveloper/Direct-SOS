@@ -177,7 +177,7 @@ describe('Phase D WP1: 5-Minute Location Tracking Cap & Org Activation Notificat
       expect(startRes.status).toBe(200);
       const startedAt = new Date(startRes.body.data.sos.liveLocation.startedAt).getTime();
       const expiresAt = new Date(startRes.body.data.sos.liveLocation.expiresAt).getTime();
-      expect(Math.round((expiresAt - startedAt) / 60000)).toBe(5);
+      expect(Math.round((expiresAt - startedAt) / 60000)).toBe(180);
 
       // Ping below 5 minutes succeeds
       const pingOk = await request(app)

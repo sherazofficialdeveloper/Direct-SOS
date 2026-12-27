@@ -2,7 +2,14 @@ const express = require('express');
 const { authLimiter, authIpLimiter } = require('../../middlewares/rateLimiter');
 const validateRequest = require('../../middlewares/validateRequest');
 const authenticate = require('../../middlewares/authenticate');
-const { loginValidation, forgotPasswordValidation, resetPasswordValidation } = require('./auth.validation');
+const {
+  loginValidation,
+  forgotPasswordValidation,
+  resetPasswordValidation,
+  mfaCodeValidation,
+  mfaVerifyChallengeValidation,
+  mfaDisableValidation,
+} = require('./auth.validation');
 const authController = require('./auth.controller');
 
 const router = express.Router();
@@ -16,5 +23,10 @@ router.post('/reset-password', authIpLimiter, authLimiter, resetPasswordValidati
 // fresh from the database by the `authenticate` middleware.
 router.get('/me', authenticate, authController.getMe);
 router.post('/logout', authenticate, authController.logout);
+
+router.post('/mfa/enroll', authenticate, authController.enrollMfa);
+router.post('/mfa/verify-enrollment', authenticate, mfaCodeValidation, validateRequest, authController.verifyMfaEnrollment);
+router.post('/mfa/verify', authIpLimiter, authLimiter, mfaVerifyChallengeValidation, validateRequest, authController.verifyMfaChallenge);
+router.post('/mfa/disable', authenticate, mfaDisableValidation, validateRequest, authController.disableMfa);
 
 module.exports = router;

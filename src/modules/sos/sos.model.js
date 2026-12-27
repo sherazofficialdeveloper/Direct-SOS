@@ -60,7 +60,12 @@ const liveLocationSchema = new Schema(
     },
     startedAt: { type: Date, default: null },
     stoppedAt: { type: Date, default: null },
-    // Server-computed cutoff = startedAt + env.sos.liveLocationMaxDurationHours.
+    stoppedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    stoppedByName: { type: String, default: '' },
+    stoppedByRole: { type: String, default: null },
+    stopReason: { type: String, default: '' },
+    stopSource: { type: String, default: '' },
+    // Server-computed cutoff = startedAt + env.sos.liveLocationMaxDurationHours (3 hours).
     // This is ONLY the live-tracking cutoff — never the emergency link's
     // expiry (the link itself never expires on a timer; see emergencyLink.service).
     expiresAt: { type: Date, default: null },
@@ -157,6 +162,27 @@ const sosSchema = new Schema(
         { _id: false }
       ),
       default: () => ({}),
+    },
+    dispatchMetrics: {
+      requestAcceptedAt: { type: Date, default: Date.now },
+      dispatchedAt: { type: Date, default: null },
+      dispatchLatencyMs: { type: Number, default: null },
+      deliveryState: {
+        type: String,
+        enum: ['request_accepted', 'provider_accepted', 'delivered', 'failed', 'pending_retry'],
+        default: 'request_accepted',
+      },
+      attempts: [
+        {
+          _id: false,
+          channel: { type: String, required: true },
+          state: { type: String, required: true },
+          attemptCount: { type: Number, default: 1 },
+          latencyMs: { type: Number, default: null },
+          lastAttemptAt: { type: Date, default: Date.now },
+          error: { type: String, default: null },
+        },
+      ],
     },
     pendingDeletion: {
       type: Boolean,

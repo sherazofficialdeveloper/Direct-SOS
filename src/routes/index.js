@@ -4,6 +4,10 @@ const storageProvider = require('../services/storage/storage.provider');
 const pushProvider = require('../services/push/push.provider');
 const emailProvider = require('../services/email/email.provider');
 const requireDatabase = require('../middlewares/requireDatabase');
+const authenticate = require('../middlewares/authenticate');
+const authorize = require('../middlewares/authorize');
+const { ROLES } = require('../constants/roles');
+const Sos = require('../modules/sos/sos.model');
 
 const router = express.Router();
 
@@ -55,6 +59,17 @@ router.get('/health', (req, res) => {
 /**
  * Readiness check — confirms MongoDB is connected and usable.
  */
+router.get('/health/live', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'ALIVE',
+    data: {
+      status: 'alive',
+      uptimeSeconds: process.uptime(),
+    },
+  });
+});
+
 router.get('/health/ready', (req, res) => {
   const report = buildHealthReport();
   const isDbReady = report.mongoConnected;
@@ -62,6 +77,42 @@ router.get('/health/ready', (req, res) => {
     success: isDbReady,
     message: isDbReady ? 'Ready' : 'Database not connected',
     data: report,
+  });
+});
+
+router.get('/health/diagnostics', authenticate, authorize(ROLES.ADMIN), async (req, res) => {
+  const report = buildHealthReport();
+  const mem = process.memoryUsage();
+  let sosMetrics = { recentCount: 0, avgDispatchLatencyMs: null, failedDispatches: 0 };
+  if (report.mongoConnected) {
+    const recent = await Sos.find({ 'dispatchMetrics.dispatchedAt': { $ne: null } })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .select('dispatchMetrics.dispatchLatencyMs dispatchMetrics.deliveryState')
+      .lean();
+    const latencies = recent
+      .map((s) => s.dispatchMetrics?.dispatchLatencyMs)
+      .filter((v) => typeof v === 'number' && Number.isFinite(v));
+    sosMetrics = {
+      recentCount: recent.length,
+      avgDispatchLatencyMs: latencies.length
+        ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
+        : null,
+      failedDispatches: recent.filter((s) => s.dispatchMetrics?.deliveryState === 'failed').length,
+    };
+  }
+  res.status(report.mongoConnected ? 200 : 503).json({
+    success: report.mongoConnected,
+    message: 'Diagnostics retrieved',
+    data: {
+      ...report,
+      requestId: req.requestId || null,
+      memoryMb: {
+        rss: Math.round(mem.rss / 1048576),
+        heapUsed: Math.round(mem.heapUsed / 1048576),
+      },
+      sosDispatchMetrics: sosMetrics,
+    },
   });
 });
 
@@ -75,6 +126,7 @@ router.use('/users', requireDatabase, require('../modules/users/user.routes'));
 router.use('/contacts', requireDatabase, require('../modules/users/contacts.routes'));
 router.use('/collections', requireDatabase, require('../modules/collections/collection.routes'));
 router.use('/sos', requireDatabase, require('../modules/sos/sos.routes'));
+router.use('/tracking', requireDatabase, require('../modules/tracking/normalTracking.routes'));
 router.use('/video-calls', requireDatabase, require('../modules/videoCalls/videoCall.routes'));
 router.use('/notifications', requireDatabase, require('../modules/notifications/notification.routes'));
 router.use('/push-tokens', requireDatabase, require('../modules/notifications/pushToken.routes'));

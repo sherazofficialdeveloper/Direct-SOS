@@ -17,6 +17,7 @@ const deviceAssociationSchema = new Schema(
     lastLoginAt: { type: Date, default: Date.now },
     lastLogoutAt: { type: Date, default: null },
     loginCount: { type: Number, default: 1 },
+    stayConfirmed: { type: Boolean, default: false },
   },
   { _id: false }
 );
