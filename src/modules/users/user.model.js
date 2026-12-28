@@ -119,9 +119,15 @@ const userSchema = new Schema(
     },
     mfa: {
       enabled: { type: Boolean, default: false },
+      method: { type: String, enum: ['email', 'totp'], default: 'email' },
       secretEncrypted: { type: String, default: null, select: false },
       pendingSecretEncrypted: { type: String, default: null, select: false },
       recoveryCodeHashes: { type: [String], default: [], select: false },
+      emailOtpHash: { type: String, default: null, select: false },
+      emailOtpExpiresAt: { type: Date, default: null, select: false },
+      emailOtpAttempts: { type: Number, default: 0, select: false },
+      emailOtpLastSentAt: { type: Date, default: null, select: false },
+      lastTotpStep: { type: Number, default: null, select: false },
       enabledAt: { type: Date, default: null },
     },
     videoCallPreferenceEnabled: {

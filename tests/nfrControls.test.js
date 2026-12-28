@@ -132,8 +132,8 @@ describe('NFR Controls: MFA, Correlation IDs, Diagnostics & Dispatch Latency/Ret
       .send({ mfaChallengeToken: challengeToken, code: recoveryCodes[0] });
     expect(reuseRes.status).toBe(401);
 
-    // 5. Disable MFA
-    const code2 = generateTotpCode(secret);
+    // 5. Disable MFA (use next unused time-step within clock skew since code1 step was already consumed)
+    const code2 = generateTotpCode(secret, Date.now() + 30000);
     const disableRes = await request(app)
       .post('/api/auth/mfa/disable')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -352,6 +352,78 @@ describe('NFR Controls: MFA, Correlation IDs, Diagnostics & Dispatch Latency/Ret
       .send({ password: 'Password123!', code: recoveryCodes[1] });
     expect(disableWithRecovery.status).toBe(200);
     expect(disableWithRecovery.body.data.enabled).toBe(false);
+  });
+
+  test('Email OTP MFA: enable, email OTP delivery on login, single-use, resend cooldown, failed email blocks bypass, and disable', async () => {
+    const emailSpy = jest.spyOn(emailProvider, 'send').mockResolvedValue({ status: 'sent' });
+
+    // Enable Email OTP MFA
+    const enableRes = await request(app)
+      .post('/api/auth/mfa/email/enable')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(enableRes.status).toBe(200);
+    expect(enableRes.body.data.enabled).toBe(true);
+    expect(enableRes.body.data.method).toBe('email');
+    expect(enableRes.body.data.recoveryCodes).toHaveLength(8);
+    expect(emailSpy).toHaveBeenCalledTimes(1);
+
+    // Login triggers Email OTP
+    emailSpy.mockClear();
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'nfr.user', password: 'Password123!', role: 'user' });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.data.mfaRequired).toBe(true);
+    expect(loginRes.body.data.mfaMethod).toBe('email');
+    const challengeToken = loginRes.body.data.mfaChallengeToken;
+    expect(emailSpy).toHaveBeenCalledTimes(1);
+
+    const sentText = emailSpy.mock.calls[0][0].text;
+    const otpMatch = sentText.match(/\b(\d{6})\b/);
+    expect(otpMatch).toBeTruthy();
+    const otp1 = otpMatch[1];
+
+    // Resend cooldown must reject immediate resend
+    const resendTooSoon = await request(app)
+      .post('/api/auth/mfa/resend')
+      .send({ mfaChallengeToken: challengeToken });
+    expect({ status: resendTooSoon.status, body: resendTooSoon.body }).toEqual({ status: 429, body: expect.any(Object) });
+
+    // Wrong OTP fails
+    const badOtp = await request(app)
+      .post('/api/auth/mfa/verify')
+      .send({ mfaChallengeToken: challengeToken, code: '000000' });
+    expect(badOtp.status).toBe(401);
+
+    // Valid OTP succeeds
+    const okOtp = await request(app)
+      .post('/api/auth/mfa/verify')
+      .send({ mfaChallengeToken: challengeToken, code: otp1 });
+    expect(okOtp.status).toBe(200);
+    expect(okOtp.body.data.token).toBeTruthy();
+
+    // Reusing same OTP fails
+    const reuseOtp = await request(app)
+      .post('/api/auth/mfa/verify')
+      .send({ mfaChallengeToken: challengeToken, code: otp1 });
+    expect(reuseOtp.status).toBe(401);
+
+    // Failed email delivery on login must NOT bypass MFA
+    emailSpy.mockResolvedValueOnce({ status: 'failed', reason: 'smtp_down' });
+    const failedDeliveryLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'nfr.user', password: 'Password123!', role: 'user' });
+    expect(failedDeliveryLogin.status).toBe(503);
+
+    // Disable Email OTP MFA using recovery code
+    const disableRes = await request(app)
+      .post('/api/auth/mfa/disable')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ password: 'Password123!', code: enableRes.body.data.recoveryCodes[0] });
+    expect(disableRes.status).toBe(200);
+    expect(disableRes.body.data.enabled).toBe(false);
+
+    emailSpy.mockRestore();
   });
 });
 

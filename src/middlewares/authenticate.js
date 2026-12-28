@@ -80,9 +80,20 @@ async function authenticate(req, res, next) {
     }
 
     if (payload.deviceId) {
-      const device = await Device.findOne({ deviceId: payload.deviceId }).select('status');
+      const device = await Device.findOne({ deviceId: payload.deviceId }).select('status sessionRevokedBefore');
       if (device && device.status === Device.DEVICE_STATUS.BLOCKED) {
         throw ApiError.forbidden('This device has been blocked by an administrator.');
+      }
+      const issuedAtMs = typeof payload.deviceIssuedAtMs === 'number'
+        ? payload.deviceIssuedAtMs
+        : (typeof payload.iat === 'number' ? payload.iat * 1000 : null);
+      if (
+        device &&
+        device.sessionRevokedBefore &&
+        issuedAtMs !== null &&
+        issuedAtMs < device.sessionRevokedBefore.getTime()
+      ) {
+        throw ApiError.unauthorized('Session for this device has been revoked. Please sign in again.');
       }
       if (device) {
         void Device.updateOne({ _id: device._id }, { $set: { lastActivityAt: new Date() } }).catch(() => {});

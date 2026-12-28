@@ -42,18 +42,30 @@ async function getRecipientsForSos(sos) {
     ...((triggerUser?.groupMemberships || []).map(m => String(m.collectionId?._id || m.collectionId)).filter(Boolean)),
   ]));
 
+  const orgFilter = sos.organizationId ? { organizationId: sos.organizationId } : {};
+
   // Assistant SOS notifies assigned People Leader(s) ONLY — never other Users.
   if (sos.incidentType === SOS_TYPES.ASSISTANT) {
     return User.find({
       deletedAt: null,
       status: USER_STATUS.ACTIVE,
-      role: ROLES.PEOPLE_LEADER,
+      ...orgFilter,
       _id: { $ne: sos.userId },
+      $or: [
+        { role: ROLES.PEOPLE_LEADER },
+        ...(groupIds.length > 0
+          ? [{ groupMemberships: { $elemMatch: { collectionId: { $in: groupIds }, role: { $in: ['boss', 'people leader'] } } } }]
+          : []),
+      ],
       ...(groupIds.length > 0
         ? {
-            $or: [
-              { collectionId: { $in: groupIds } },
-              { 'groupMemberships.collectionId': { $in: groupIds } },
+            $and: [
+              {
+                $or: [
+                  { collectionId: { $in: groupIds } },
+                  { 'groupMemberships.collectionId': { $in: groupIds } },
+                ],
+              },
             ],
           }
         : { collectionId: sos.collectionId }),
@@ -63,20 +75,21 @@ async function getRecipientsForSos(sos) {
   const userGroupCondition = groupIds.length > 0
     ? {
         role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
+        ...orgFilter,
         _id: { $ne: sos.userId },
         $or: [
           { collectionId: { $in: groupIds } },
           { 'groupMemberships.collectionId': { $in: groupIds } },
         ],
       }
-    : { role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] }, collectionId: sos.collectionId, _id: { $ne: sos.userId } };
+    : { role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] }, ...orgFilter, collectionId: sos.collectionId, _id: { $ne: sos.userId } };
 
   return User.find({
     deletedAt: null,
     status: USER_STATUS.ACTIVE,
     $or: [
       { role: ROLES.ADMIN },
-      { role: ROLES.USER, collectionId: sos.collectionId, _id: { $ne: sos.userId } },
+      { role: ROLES.USER, ...orgFilter, collectionId: sos.collectionId, _id: { $ne: sos.userId } },
       userGroupCondition,
     ],
   });
@@ -101,6 +114,7 @@ async function createForSos(sos, { user, collection }) {
     organizationId: sos.organizationId || recipient.organizationId || null,
     title,
     body,
+    deliveryStatus: 'pending',
   }));
 
   const created = await Notification.insertMany(docs);
@@ -150,9 +164,14 @@ async function listForUser(userId, query = {}) {
 }
 
 async function markAllRead(userId) {
+  const now = new Date();
+  await Notification.updateMany(
+    { recipientUserId: userId, isRead: false, deliveryStatus: { $in: ['sent', 'delivered', 'pending', 'unknown'] } },
+    { $set: { deliveryStatus: 'read', readAt: now } },
+  );
   const result = await Notification.updateMany(
     { recipientUserId: userId, isRead: false },
-    { $set: { isRead: true } },
+    { $set: { isRead: true, readAt: now } },
   );
   return result.modifiedCount || 0;
 }
@@ -190,7 +209,6 @@ async function markRead(notificationId, userId) {
   return notification;
 }
 
-module.exports = { getRecipientsForSos, createForSos, listForUser, markRead, markAllRead };
 async function acknowledge(notificationId, reqUser) {
   const notification = await Notification.findById(notificationId);
   if (!notification) {
@@ -213,4 +231,78 @@ async function acknowledge(notificationId, reqUser) {
   return notification;
 }
 
-module.exports = { getRecipientsForSos, createForSos, listForUser, markDelivered, markRead, markAllRead, acknowledge };
+async function getDeliverySummaryForSos(sosId, reqUser) {
+  const Sos = require('../sos/sos.model');
+  const sos = await Sos.findById(sosId).select('userId organizationId collectionId').lean();
+  if (!sos) {
+    throw ApiError.notFound('SOS not found');
+  }
+  if (reqUser.role !== ROLES.ADMIN) {
+    if (reqUser.organizationId && sos.organizationId && String(sos.organizationId) !== String(reqUser.organizationId)) {
+      throw ApiError.forbidden('You do not have permission to access this SOS');
+    }
+    const isCreator = String(sos.userId) === String(reqUser.id);
+    if (!isCreator) {
+      if (reqUser.role !== ROLES.PEOPLE_LEADER) {
+        throw ApiError.forbidden('You do not have permission to view notification delivery summary');
+      }
+      const allowedGroups = new Set([
+        ...(reqUser.collectionId ? [String(reqUser.collectionId)] : []),
+        ...((reqUser.groupMemberships || []).map((m) => String(m.collectionId?._id || m.collectionId)).filter(Boolean)),
+      ]);
+      if (!allowedGroups.has(String(sos.collectionId))) {
+        throw ApiError.forbidden('You do not have permission to view notification delivery summary for this group');
+      }
+    }
+  }
+
+  const rows = await Notification.find({ sosId })
+    .populate('recipientUserId', 'username email role')
+    .sort({ createdAt: 1 })
+    .lean();
+
+  const counts = {
+    totalRecipients: rows.length,
+    sent: 0,
+    delivered: 0,
+    read: 0,
+    acknowledged: 0,
+    failed: 0,
+    pending: 0,
+  };
+
+  const recipients = rows.map((row) => {
+    const status = row.deliveryStatus || 'pending';
+    if (status === 'sent') counts.sent += 1;
+    else if (status === 'delivered') counts.delivered += 1;
+    else if (status === 'read') counts.read += 1;
+    else if (status === 'acknowledged') counts.acknowledged += 1;
+    else if (status === 'failed') counts.failed += 1;
+    else counts.pending += 1;
+
+    return {
+      notificationId: String(row._id),
+      recipientId: String(row.recipientUserId?._id || row.recipientUserId || ''),
+      username: row.recipientUserId?.username || 'Member',
+      role: row.recipientUserId?.role || null,
+      deliveryStatus: status,
+      isRead: Boolean(row.isRead),
+      deliveredAt: row.deliveredAt || null,
+      readAt: row.readAt || null,
+      acknowledgedAt: row.acknowledgedAt || null,
+    };
+  });
+
+  return { sosId: String(sosId), counts, recipients };
+}
+
+module.exports = {
+  getRecipientsForSos,
+  createForSos,
+  listForUser,
+  markDelivered,
+  markRead,
+  markAllRead,
+  acknowledge,
+  getDeliverySummaryForSos,
+};

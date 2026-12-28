@@ -8,5 +8,6 @@ const listNotificationsValidation = [
 ];
 
 const notificationIdParamValidation = [param('id').isMongoId().withMessage('Invalid notification id')];
+const sosDeliveryParamValidation = [param('sosId').isMongoId().withMessage('Invalid SOS id')];
 
-module.exports = { listNotificationsValidation, notificationIdParamValidation };
+module.exports = { listNotificationsValidation, notificationIdParamValidation, sosDeliveryParamValidation };

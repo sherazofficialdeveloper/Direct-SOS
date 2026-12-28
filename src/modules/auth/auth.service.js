@@ -10,7 +10,7 @@ const { generateToken, verifyToken } = require('../../utils/jwt');
 const {
   generateTotpSecret,
   buildOtpAuthUrl,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
   encryptSecret,
   decryptSecret,
   hashRecoveryCode,
@@ -23,8 +23,44 @@ const deviceService = require('../devices/device.service');
 const auditService = require('../audit/audit.service');
 const consentService = require('../consents/consent.service');
 const emailService = require('../emails/email.service');
+const emailProvider = require('../../services/email/email.provider');
 const { passwordResetTemplate } = require('../emails/email.templates');
 const { EMAIL_CATEGORIES } = require('../emails/emailLog.model');
+
+const MFA_EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
+const MFA_EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
+const MFA_EMAIL_MAX_ATTEMPTS = 5;
+
+function hashEmailOtp(otp) {
+  return crypto.createHash('sha256').update(String(otp || '').trim()).digest('hex');
+}
+
+function generateSixDigitOtp() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function verifyEmailOtpHash(inputOtp, storedHash) {
+  if (!inputOtp || !storedHash) return false;
+  const candidate = Buffer.from(hashEmailOtp(inputOtp), 'hex');
+  const expected = Buffer.from(String(storedHash), 'hex');
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
+}
+
+async function deliverEmailOtpOrThrow({ user, subject, heading, code, note }) {
+  if (!user?.email) {
+    throw ApiError.badRequest('A verified email address is required for Email OTP MFA.');
+  }
+  const delivery = await emailProvider.send({
+    to: user.email,
+    subject,
+    text: `${heading}\n\nYour verification code is: ${code}\n\n${note}`,
+    html: `<p>${heading}</p><p style="font-size:22px;font-weight:bold;letter-spacing:3px;">${code}</p><p>${note}</p>`,
+  });
+  if (delivery?.status === 'failed' || (process.env.NODE_ENV !== 'test' && delivery?.status === 'skipped')) {
+    throw new ApiError(503, 'Unable to send verification email. Please check email configuration.');
+  }
+}
 
 /**
  * Authenticates a user by username OR email + password.
@@ -133,10 +169,36 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
   }
 
   if (user.mfa?.enabled) {
+    const mfaMethod = user.mfa?.method || 'email';
+    if (mfaMethod === 'email') {
+      const otp = generateSixDigitOtp();
+      const otpHash = hashEmailOtp(otp);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + MFA_EMAIL_OTP_TTL_MS);
+      await deliverEmailOtpOrThrow({
+        user,
+        subject: 'Direct SOS Sign-In Verification Code',
+        heading: 'Use this one-time verification code to complete your Direct SOS sign-in:',
+        code: otp,
+        note: 'This code expires in 10 minutes and can only be used once.',
+      });
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $set: {
+            'mfa.emailOtpHash': otpHash,
+            'mfa.emailOtpExpiresAt': expiresAt,
+            'mfa.emailOtpAttempts': 0,
+            'mfa.emailOtpLastSentAt': now,
+          },
+        }
+      );
+    }
     const mfaChallengeToken = generateToken(
       {
         sub: user._id.toString(),
         purpose: 'mfa_challenge',
+        mfaMethod,
         tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0,
         ...(userOrgId ? { organizationId: userOrgId } : {}),
       },
@@ -150,8 +212,9 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
       targetResource: 'User',
       targetId: user._id,
       outcome: 'success',
+      metadata: { method: mfaMethod },
     });
-    return { mfaRequired: true, mfaChallengeToken };
+    return { mfaRequired: true, mfaChallengeToken, mfaMethod };
   }
 
   return completeAuthenticatedSession(user, orgDoc, userOrgId, deviceInfo);
@@ -165,7 +228,7 @@ async function completeAuthenticatedSession(user, orgDoc, userOrgId, deviceInfo 
     role: user.role, // sourced from the DB record, never from the request
     tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0,
     ...(userOrgId ? { organizationId: userOrgId } : {}),
-    ...(device?.deviceId ? { deviceId: device.deviceId } : {}),
+    ...(device?.deviceId ? { deviceId: device.deviceId, deviceIssuedAtMs: Date.now() } : {}),
   });
 
   void auditService.recordAuditEvent({
@@ -249,30 +312,40 @@ async function enrollMfa(reqUser) {
 }
 
 async function verifyMfaEnrollment(reqUser, code) {
-  const user = await User.findById(reqUser.id).select('+mfa.pendingSecretEncrypted +mfa.secretEncrypted +mfa.recoveryCodeHashes');
+  const user = await User.findById(reqUser.id).select('+mfa.pendingSecretEncrypted +mfa.secretEncrypted +mfa.recoveryCodeHashes +mfa.lastTotpStep');
   if (!user) throw ApiError.notFound('User not found');
 
   const pendingSecret = decryptSecret(user.mfa?.pendingSecretEncrypted, env.credentialEncryptionKey);
   if (!pendingSecret) {
     throw ApiError.badRequest('No pending MFA enrollment found');
   }
-  if (!verifyTotpCode(pendingSecret, code)) {
+  const totpCheck = verifyTotpCodeWithStep(pendingSecret, code, 2, Date.now(), null);
+  if (!totpCheck.valid) {
     throw ApiError.unauthorized('Invalid verification code');
   }
 
   const { plain, hashes } = generateRecoveryCodes(8);
-  await User.updateOne(
-    { _id: user._id },
+  const updated = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      'mfa.pendingSecretEncrypted': user.mfa.pendingSecretEncrypted,
+    },
     {
       $set: {
         'mfa.enabled': true,
+        'mfa.method': 'totp',
         'mfa.secretEncrypted': user.mfa.pendingSecretEncrypted,
         'mfa.pendingSecretEncrypted': null,
         'mfa.recoveryCodeHashes': hashes,
+        'mfa.lastTotpStep': totpCheck.step,
         'mfa.enabledAt': new Date(),
       },
-    }
+    },
+    { new: true }
   );
+  if (!updated) {
+    throw ApiError.badRequest('No pending MFA enrollment found');
+  }
 
   await auditService.recordAuditEvent({
     actorId: user._id,
@@ -287,6 +360,152 @@ async function verifyMfaEnrollment(reqUser, code) {
   return { enabled: true, recoveryCodes: plain };
 }
 
+async function enableEmailMfa(reqUser) {
+  const user = await User.findById(reqUser.id).select('+mfa.recoveryCodeHashes');
+  if (!user) throw ApiError.notFound('User not found');
+  if (!user.email) {
+    throw ApiError.badRequest('A verified email address is required to enable Email OTP MFA.');
+  }
+
+  const delivery = await emailProvider.send({
+    to: user.email,
+    subject: 'Direct SOS Email Two-Factor Authentication Enabled',
+    text: 'Email OTP two-factor authentication has been enabled on your Direct SOS account. Every sign-in will now require a one-time code sent to this email address.',
+    html: '<p>Email OTP two-factor authentication has been enabled on your Direct SOS account.</p><p>Every sign-in will now require a one-time code sent to this email address.</p>',
+  });
+  if (delivery?.status === 'failed' || (process.env.NODE_ENV !== 'test' && delivery?.status === 'skipped')) {
+    throw new ApiError(503, 'Unable to verify email delivery. Two-factor authentication was not enabled.');
+  }
+
+  const { plain, hashes } = generateRecoveryCodes(8);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        'mfa.enabled': true,
+        'mfa.method': 'email',
+        'mfa.secretEncrypted': null,
+        'mfa.pendingSecretEncrypted': null,
+        'mfa.recoveryCodeHashes': hashes,
+        'mfa.emailOtpHash': null,
+        'mfa.emailOtpExpiresAt': null,
+        'mfa.emailOtpAttempts': 0,
+        'mfa.enabledAt': new Date(),
+      },
+    }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.mfa.enabled',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+    metadata: { method: 'email' },
+  });
+
+  return { enabled: true, method: 'email', recoveryCodes: plain };
+}
+
+async function resendMfaOtp(mfaChallengeToken) {
+  let payload;
+  try {
+    payload = verifyToken(mfaChallengeToken);
+  } catch (_) {
+    throw ApiError.unauthorized('Invalid or expired MFA challenge');
+  }
+  if (payload?.purpose !== 'mfa_challenge' || !payload?.sub) {
+    throw ApiError.unauthorized('Invalid MFA challenge token');
+  }
+
+  const user = await User.findById(payload.sub).select('+mfa.emailOtpLastSentAt');
+  if (!user || user.status !== USER_STATUS.ACTIVE || !user.mfa?.enabled) {
+    throw ApiError.unauthorized('MFA resend failed');
+  }
+  if ((user.mfa?.method || 'email') !== 'email') {
+    throw ApiError.badRequest('Resend OTP is only supported for Email MFA');
+  }
+  const dbTokenVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+  if ((typeof payload.tokenVersion === 'number' ? payload.tokenVersion : 0) !== dbTokenVersion) {
+    throw ApiError.unauthorized('MFA challenge has been revoked');
+  }
+
+  const lastSent = user.mfa?.emailOtpLastSentAt ? new Date(user.mfa.emailOtpLastSentAt).getTime() : 0;
+  const elapsed = Date.now() - lastSent;
+  if (lastSent && elapsed < MFA_EMAIL_RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((MFA_EMAIL_RESEND_COOLDOWN_MS - elapsed) / 1000);
+    throw new ApiError(429, `Please wait ${waitSec}s before requesting another code.`);
+  }
+
+  const otp = generateSixDigitOtp();
+  const now = new Date();
+  await deliverEmailOtpOrThrow({
+    user,
+    subject: 'Direct SOS Sign-In Verification Code',
+    heading: 'Use this new one-time verification code to complete your Direct SOS sign-in:',
+    code: otp,
+    note: 'This code expires in 10 minutes and can only be used once.',
+  });
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        'mfa.emailOtpHash': hashEmailOtp(otp),
+        'mfa.emailOtpExpiresAt': new Date(now.getTime() + MFA_EMAIL_OTP_TTL_MS),
+        'mfa.emailOtpAttempts': 0,
+        'mfa.emailOtpLastSentAt': now,
+      },
+    }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: user._id,
+    actorRole: user.role,
+    organizationId: user.organizationId || null,
+    action: 'auth.mfa.otp_resent',
+    targetResource: 'User',
+    targetId: user._id,
+    outcome: 'success',
+  });
+
+  return { resent: true, cooldownSeconds: Math.round(MFA_EMAIL_RESEND_COOLDOWN_MS / 1000) };
+}
+
+async function sendDisableMfaOtp(reqUser) {
+  const user = await User.findById(reqUser.id).select('+mfa.emailOtpLastSentAt');
+  if (!user) throw ApiError.notFound('User not found');
+  if (!user.mfa?.enabled) throw ApiError.badRequest('MFA is not enabled');
+  const lastSent = user.mfa?.emailOtpLastSentAt ? new Date(user.mfa.emailOtpLastSentAt).getTime() : 0;
+  const elapsed = Date.now() - lastSent;
+  if (lastSent && elapsed < MFA_EMAIL_RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((MFA_EMAIL_RESEND_COOLDOWN_MS - elapsed) / 1000);
+    throw new ApiError(429, `Please wait ${waitSec}s before requesting another code.`);
+  }
+  const otp = generateSixDigitOtp();
+  const now = new Date();
+  await deliverEmailOtpOrThrow({
+    user,
+    subject: 'Direct SOS Disable Two-Factor Authentication Code',
+    heading: 'Use this one-time code to confirm disabling Two-Factor Authentication:',
+    code: otp,
+    note: 'If you did not request this change, secure your account immediately.',
+  });
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        'mfa.emailOtpHash': hashEmailOtp(otp),
+        'mfa.emailOtpExpiresAt': new Date(now.getTime() + MFA_EMAIL_OTP_TTL_MS),
+        'mfa.emailOtpAttempts': 0,
+        'mfa.emailOtpLastSentAt': now,
+      },
+    }
+  );
+  return { sent: true };
+}
+
 async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
   let payload;
   try {
@@ -299,7 +518,7 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
   }
 
   const user = await User.findById(payload.sub)
-    .select('+mfa.secretEncrypted +mfa.recoveryCodeHashes')
+    .select('+mfa.secretEncrypted +mfa.recoveryCodeHashes +mfa.emailOtpHash +mfa.emailOtpExpiresAt +mfa.emailOtpAttempts +mfa.lastTotpStep')
     .populate('organizationId', 'name code status features');
   if (!user || user.status !== USER_STATUS.ACTIVE || !user.mfa?.enabled) {
     throw ApiError.unauthorized('MFA verification failed');
@@ -309,14 +528,60 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
     throw ApiError.unauthorized('MFA challenge has been revoked');
   }
 
-  const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
-  const totpValid = Boolean(secret && verifyTotpCode(secret, code));
-  let usedRecovery = false;
+  const mfaMethod = user.mfa?.method || 'email';
+  let codeValid = false;
+  if (mfaMethod === 'email') {
+    if ((user.mfa?.emailOtpAttempts || 0) >= MFA_EMAIL_MAX_ATTEMPTS) {
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { 'mfa.emailOtpHash': null, 'mfa.emailOtpExpiresAt': null } }
+      );
+      throw new ApiError(429, 'Too many invalid verification attempts. Please sign in again.');
+    }
+    const notExpired = Boolean(user.mfa?.emailOtpExpiresAt && new Date(user.mfa.emailOtpExpiresAt).getTime() > Date.now());
+    if (notExpired && verifyEmailOtpHash(code, user.mfa?.emailOtpHash)) {
+      codeValid = true;
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $set: {
+            'mfa.emailOtpHash': null,
+            'mfa.emailOtpExpiresAt': null,
+            'mfa.emailOtpAttempts': 0,
+          },
+        }
+      );
+    }
+  } else {
+    const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
+    const minStep = typeof user.mfa?.lastTotpStep === 'number' ? user.mfa.lastTotpStep : null;
+    const totpCheck = secret ? verifyTotpCodeWithStep(secret, code, 2, Date.now(), minStep) : { valid: false, step: null };
+    if (totpCheck.valid) {
+      const claimed = await User.findOneAndUpdate(
+        {
+          _id: user._id,
+          'mfa.enabled': true,
+          $or: [
+            { 'mfa.lastTotpStep': null },
+            { 'mfa.lastTotpStep': { $exists: false } },
+            { 'mfa.lastTotpStep': { $lt: totpCheck.step } },
+          ],
+        },
+        { $set: { 'mfa.lastTotpStep': totpCheck.step } },
+        { new: true }
+      );
+      codeValid = Boolean(claimed);
+    }
+  }
 
-  if (!totpValid) {
+  let usedRecovery = false;
+  if (!codeValid) {
     const codeHash = hashRecoveryCode(code);
     const idx = (user.mfa?.recoveryCodeHashes || []).indexOf(codeHash);
     if (idx === -1) {
+      if (mfaMethod === 'email') {
+        await User.updateOne({ _id: user._id }, { $inc: { 'mfa.emailOtpAttempts': 1 } });
+      }
       await auditService.recordAuditEvent({
         actorId: user._id,
         actorRole: user.role,
@@ -326,12 +591,22 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
         targetId: user._id,
         outcome: 'failure',
       });
-      throw ApiError.unauthorized('Invalid MFA verification code');
+      throw ApiError.unauthorized('Invalid or expired MFA verification code');
     }
     usedRecovery = true;
     const updatedHashes = [...user.mfa.recoveryCodeHashes];
     updatedHashes.splice(idx, 1);
-    await User.updateOne({ _id: user._id }, { $set: { 'mfa.recoveryCodeHashes': updatedHashes } });
+    await User.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          'mfa.recoveryCodeHashes': updatedHashes,
+          'mfa.emailOtpHash': null,
+          'mfa.emailOtpExpiresAt': null,
+          'mfa.emailOtpAttempts': 0,
+        },
+      }
+    );
   }
 
   await auditService.recordAuditEvent({
@@ -342,6 +617,7 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
     targetResource: 'User',
     targetId: user._id,
     outcome: 'success',
+    metadata: { method: mfaMethod },
   });
 
   const orgDoc = user.organizationId && typeof user.organizationId === 'object' ? user.organizationId : null;
@@ -350,18 +626,42 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
 }
 
 async function disableMfa(reqUser, password, code) {
-  const user = await User.findById(reqUser.id).select('+passwordHash +mfa.secretEncrypted +mfa.recoveryCodeHashes');
+  const user = await User.findById(reqUser.id).select('+passwordHash +mfa.secretEncrypted +mfa.recoveryCodeHashes +mfa.emailOtpHash +mfa.emailOtpExpiresAt +mfa.lastTotpStep');
   if (!user) throw ApiError.notFound('User not found');
 
   const pwValid = await user.comparePassword(password);
   if (!pwValid) throw ApiError.unauthorized('Invalid credentials');
   if (!user.mfa?.enabled) throw ApiError.badRequest('MFA is not enabled');
 
-  const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
-  const totpValid = Boolean(secret && verifyTotpCode(secret, code));
+  const mfaMethod = user.mfa?.method || 'email';
+  let codeValid = false;
+  if (mfaMethod === 'email') {
+    const notExpired = Boolean(user.mfa?.emailOtpExpiresAt && new Date(user.mfa.emailOtpExpiresAt).getTime() > Date.now());
+    codeValid = notExpired && verifyEmailOtpHash(code, user.mfa?.emailOtpHash);
+  } else {
+    const secret = decryptSecret(user.mfa?.secretEncrypted, env.credentialEncryptionKey);
+    const minStep = typeof user.mfa?.lastTotpStep === 'number' ? user.mfa.lastTotpStep : null;
+    const totpCheck = secret ? verifyTotpCodeWithStep(secret, code, 2, Date.now(), minStep) : { valid: false, step: null };
+    if (totpCheck.valid) {
+      const claimed = await User.findOneAndUpdate(
+        {
+          _id: user._id,
+          'mfa.enabled': true,
+          $or: [
+            { 'mfa.lastTotpStep': null },
+            { 'mfa.lastTotpStep': { $exists: false } },
+            { 'mfa.lastTotpStep': { $lt: totpCheck.step } },
+          ],
+        },
+        { $set: { 'mfa.lastTotpStep': totpCheck.step } },
+        { new: true }
+      );
+      codeValid = Boolean(claimed);
+    }
+  }
   const codeHash = hashRecoveryCode(code);
   const recoveryValid = (user.mfa?.recoveryCodeHashes || []).includes(codeHash);
-  if (!totpValid && !recoveryValid) {
+  if (!codeValid && !recoveryValid) {
     throw ApiError.unauthorized('Invalid MFA verification code');
   }
 
@@ -373,10 +673,23 @@ async function disableMfa(reqUser, password, code) {
         'mfa.secretEncrypted': null,
         'mfa.pendingSecretEncrypted': null,
         'mfa.recoveryCodeHashes': [],
+        'mfa.emailOtpHash': null,
+        'mfa.emailOtpExpiresAt': null,
+        'mfa.emailOtpAttempts': 0,
+        'mfa.lastTotpStep': null,
         'mfa.enabledAt': null,
       },
     }
   );
+
+  if (user.email) {
+    void emailProvider.send({
+      to: user.email,
+      subject: 'Direct SOS Two-Factor Authentication Disabled',
+      text: 'Two-factor authentication has been disabled on your Direct SOS account. If you did not authorize this change, reset your password immediately.',
+      html: '<p>Two-factor authentication has been disabled on your Direct SOS account.</p><p>If you did not authorize this change, reset your password immediately.</p>',
+    }).catch(() => {});
+  }
 
   await auditService.recordAuditEvent({
     actorId: user._id,
@@ -505,6 +818,9 @@ module.exports = {
   requestPasswordReset,
   resetPassword,
   enrollMfa,
+  enableEmailMfa,
+  resendMfaOtp,
+  sendDisableMfaOtp,
   verifyMfaEnrollment,
   verifyMfaChallenge,
   disableMfa,

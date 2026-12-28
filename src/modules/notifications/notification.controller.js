@@ -27,10 +27,14 @@ const markRead = asyncHandler(async (req, res) => {
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Notification marked as read', data: { notification } });
 });
 
-module.exports = { listMyNotifications, markRead, markAllRead };
 const acknowledge = asyncHandler(async (req, res) => {
   const notification = await notificationService.acknowledge(req.params.id, req.user);
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Notification acknowledged', data: { notification } });
 });
 
-module.exports = { listMyNotifications, markDelivered, markRead, markAllRead, acknowledge };
+const getDeliverySummaryForSos = asyncHandler(async (req, res) => {
+  const summary = await notificationService.getDeliverySummaryForSos(req.params.sosId, req.user);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Notification delivery summary retrieved', data: { summary } });
+});
+
+module.exports = { listMyNotifications, markDelivered, markRead, markAllRead, acknowledge, getDeliverySummaryForSos };

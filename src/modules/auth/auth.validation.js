@@ -54,11 +54,15 @@ const mfaCodeValidation = [
     .withMessage('Invalid verification code format'),
 ];
 
-const mfaVerifyChallengeValidation = [
+const mfaChallengeTokenValidation = [
   body('mfaChallengeToken')
     .trim()
     .notEmpty()
     .withMessage('MFA challenge token is required'),
+];
+
+const mfaVerifyChallengeValidation = [
+  ...mfaChallengeTokenValidation,
   ...mfaCodeValidation,
 ];
 
@@ -74,6 +78,7 @@ module.exports = {
   forgotPasswordValidation,
   resetPasswordValidation,
   mfaCodeValidation,
+  mfaChallengeTokenValidation,
   mfaVerifyChallengeValidation,
   mfaDisableValidation,
 };

@@ -32,7 +32,7 @@ function safeErrorMessage(err, fallback) {
  */
 async function sendPushToRecipient(recipient, { title, body, data }) {
   const tokens = await pushTokenService.getTokensForUser(recipient._id);
-  if (tokens.length === 0) return false;
+  if (tokens.length === 0) return { sent: false, hadTokens: false };
 
   let anySucceeded = false;
   await Promise.all(
@@ -59,7 +59,7 @@ async function sendPushToRecipient(recipient, { title, body, data }) {
       }
     })
   );
-  return anySucceeded;
+  return { sent: anySucceeded, hadTokens: true };
 }
 
 /**
@@ -86,8 +86,17 @@ async function dispatchNotification(sos, user, collection) {
     const body = `Collection: ${collection.name}`;
     const data = { sosId: sos._id.toString(), incidentType: sos.incidentType || SOS_TYPES.PRIMARY };
 
+    const Notification = require('../notifications/notification.model');
     const results = await Promise.all(
-      created.map(({ recipient }) => sendPushToRecipient(recipient, { title, body, data }))
+      created.map(async ({ notification, recipient }) => {
+        const outcome = await sendPushToRecipient(recipient, { title, body, data });
+        const nextStatus = outcome.sent ? 'sent' : (outcome.hadTokens ? 'failed' : 'pending');
+        await Notification.updateOne(
+          { _id: notification._id, deliveryStatus: 'pending' },
+          { $set: { deliveryStatus: nextStatus } }
+        ).catch(() => {});
+        return outcome.sent;
+      })
     );
     const anyDeviceSucceeded = results.some(Boolean);
 

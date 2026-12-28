@@ -39,6 +39,33 @@ const login = asyncHandler(async (req, res) => {
   });
 });
 
+const enableEmailMfa = asyncHandler(async (req, res) => {
+  const result = await authService.enableEmailMfa(req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Email OTP MFA enabled',
+    data: result,
+  });
+});
+
+const resendMfaOtp = asyncHandler(async (req, res) => {
+  const result = await authService.resendMfaOtp(req.body.mfaChallengeToken);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Verification code resent',
+    data: result,
+  });
+});
+
+const sendDisableMfaOtp = asyncHandler(async (req, res) => {
+  const result = await authService.sendDisableMfaOtp(req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Disable verification code sent',
+    data: result,
+  });
+});
+
 const enrollMfa = asyncHandler(async (req, res) => {
   const result = await authService.enrollMfa(req.user);
   ApiResponse.send(res, {
@@ -139,6 +166,9 @@ module.exports = {
   forgotPassword,
   resetPassword,
   enrollMfa,
+  enableEmailMfa,
+  resendMfaOtp,
+  sendDisableMfaOtp,
   verifyMfaEnrollment,
   verifyMfaChallenge,
   disableMfa,

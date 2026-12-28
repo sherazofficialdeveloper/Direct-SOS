@@ -179,7 +179,7 @@ describe('Phase 1 (Primary/Assistant SOS) & Phase 2 (Device Management)', () => 
     const meBlocked = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${tokenA}`);
-    expect(meBlocked.status).toBe(403);
+    expect([401, 403]).toContain(meBlocked.status);
 
     // New login attempt from blocked device is rejected
     const blockedLogin = await request(app)
@@ -218,6 +218,30 @@ describe('Phase 1 (Primary/Assistant SOS) & Phase 2 (Device Management)', () => 
     expect(stayRes.body.data.device.status).toBe('active');
     const notifCountAfterStay = await Notification.countDocuments({ category: 'device' });
     expect(notifCountAfterStay).toBe(notifCountBeforeStay);
+
+    // Repeated login by same Stay-confirmed account does NOT create duplicate device notifications
+    const repeatLoginA = await request(app)
+      .post('/api/auth/login')
+      .send({
+        identifier: 'membera@example.com',
+        password: 'StrongPass123!',
+        role: ROLES.USER,
+        device: deviceInfo,
+      });
+    expect(repeatLoginA.status).toBe(200);
+    expect(await Notification.countDocuments({ category: 'device' })).toBe(notifCountAfterStay);
+
+    // Different account on same physical device does NOT inherit Stay authorization
+    const crossLoginB = await request(app)
+      .post('/api/auth/login')
+      .send({
+        identifier: 'memberb@example.com',
+        password: 'StrongPass123!',
+        role: ROLES.USER,
+        device: deviceInfo,
+      });
+    expect(crossLoginB.status).toBe(200);
+    expect(await Notification.countDocuments({ category: 'device' })).toBeGreaterThan(notifCountAfterStay);
 
     // Device report returns summary and events
     const reportRes = await request(app)

@@ -11,6 +11,7 @@ const { parsePagination, buildPaginationMeta } = require('../../utils/paginate')
 const { resolveReportDateRange } = require('../sos/reportDate.util');
 const pushProvider = require('../../services/push/push.provider');
 const wsHub = require('../../services/realtime/wsHub');
+const auditService = require('../audit/audit.service');
 const logger = require('../../config/logger');
 
 function normalizeDevicePayload(raw) {
@@ -353,13 +354,11 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
     device.blockedAt = now;
     device.blockedBy = actor._id || actor.id;
     device.blockReason = String(reason || '').trim();
+    device.sessionRevokedBefore = now;
     if (Array.isArray(device.associatedUsers)) {
       device.associatedUsers.forEach((assoc) => {
         assoc.stayConfirmed = false;
       });
-    }
-    if (device.lastUserId) {
-      await User.updateOne({ _id: device.lastUserId }, { $inc: { tokenVersion: 1 } });
     }
   } else {
     device.reactivatedAt = now;
@@ -390,6 +389,21 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
       occurredAt: now,
     });
   }
+
+  await auditService.recordAuditEvent({
+    actorId: actor._id || actor.id,
+    actorRole: actor.role || ROLES.ADMIN,
+    organizationId: device.organizationId || null,
+    action: status === DEVICE_STATUS.BLOCKED ? 'device.deactivate' : 'device.activate',
+    targetResource: 'Device',
+    targetId: device._id,
+    outcome: 'success',
+    metadata: {
+      deviceId: device.deviceId,
+      status,
+      reason: String(reason || '').trim(),
+    },
+  });
 
   return device;
 }
@@ -422,6 +436,21 @@ async function markDeviceStay(id, actor) {
     actorName: actor.username || '',
     metadata: { stayConfirmed: true },
     occurredAt: now,
+  });
+
+  await auditService.recordAuditEvent({
+    actorId: actor._id || actor.id,
+    actorRole: actor.role || ROLES.ADMIN,
+    organizationId: device.organizationId || null,
+    action: 'device.stay_confirmed',
+    targetResource: 'Device',
+    targetId: device._id,
+    outcome: 'success',
+    metadata: {
+      deviceId: device.deviceId,
+      userId: device.lastUserId ? String(device.lastUserId) : null,
+      stayConfirmed: true,
+    },
   });
 
   return device;

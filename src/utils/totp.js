@@ -44,8 +44,8 @@ function generateTotpSecret() {
 
 function buildOtpAuthUrl({ label, secret, issuer = 'Direct SOS' }) {
   const encodedIssuer = encodeURIComponent(issuer);
-  const encodedLabel = encodeURIComponent(`${issuer}:${label}`);
-  return `otpauth://totp/${encodedLabel}?secret=${encodeURIComponent(secret)}&issuer=${encodedIssuer}&algorithm=SHA1&digits=6&period=30`;
+  const encodedLabel = encodeURIComponent(label);
+  return `otpauth://totp/${encodedIssuer}:${encodedLabel}?secret=${encodeURIComponent(secret)}&issuer=${encodedIssuer}&algorithm=SHA1&digits=6&period=30`;
 }
 
 function generateTotpCode(secret, timeMs = Date.now(), stepSeconds = 30) {
@@ -65,19 +65,30 @@ function generateTotpCode(secret, timeMs = Date.now(), stepSeconds = 30) {
   return String(code % 1000000).padStart(6, '0');
 }
 
-function verifyTotpCode(secret, submittedCode, windowSteps = 1, timeMs = Date.now()) {
+function verifyTotpCodeWithStep(secret, submittedCode, windowSteps = 2, timeMs = Date.now(), minStepExclusive = null) {
   const clean = String(submittedCode || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(clean)) return false;
+  if (!/^\d{6}$/.test(clean)) return { valid: false, step: null, replayed: false };
   const submittedBuf = Buffer.from(clean, 'utf8');
+  const currentStep = Math.floor(timeMs / 1000 / 30);
+  let matchedOlderStep = false;
 
   for (let offset = -windowSteps; offset <= windowSteps; offset += 1) {
+    const candidateStep = currentStep + offset;
     const candidate = generateTotpCode(secret, timeMs + offset * 30000);
     const candidateBuf = Buffer.from(candidate, 'utf8');
     if (crypto.timingSafeEqual(submittedBuf, candidateBuf)) {
-      return true;
+      if (typeof minStepExclusive === 'number' && candidateStep <= minStepExclusive) {
+        matchedOlderStep = true;
+        continue;
+      }
+      return { valid: true, step: candidateStep, replayed: false };
     }
   }
-  return false;
+  return { valid: false, step: null, replayed: matchedOlderStep };
+}
+
+function verifyTotpCode(secret, submittedCode, windowSteps = 2, timeMs = Date.now()) {
+  return verifyTotpCodeWithStep(secret, submittedCode, windowSteps, timeMs, null).valid;
 }
 
 function deriveAesKey(secretMaterial) {
@@ -130,6 +141,7 @@ module.exports = {
   buildOtpAuthUrl,
   generateTotpCode,
   verifyTotpCode,
+  verifyTotpCodeWithStep,
   encryptSecret,
   decryptSecret,
   hashRecoveryCode,

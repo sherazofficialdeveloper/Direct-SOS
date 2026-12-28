@@ -374,16 +374,33 @@ async function listSos(query, reqUser) {
         throw ApiError.forbidden('You do not have permission to access SOS records for this group');
       }
       filter.collectionId = query.collectionId;
+      if (query.scope === 'feed') {
+        filter.userId = { $ne: reqUser.id };
+      }
+    } else if (query.scope === 'feed') {
+      filter.collectionId = { $in: allowedIds };
+      filter.userId = { $ne: reqUser.id };
     } else {
       filter.$or = [{ collectionId: { $in: allowedIds } }, { userId: reqUser.id }];
     }
     if (query.status && query.status !== 'all') filter.status = query.status;
+  } else if (query.scope === 'feed') {
+    const userGroupIds = [];
+    if (reqUser.collectionId) userGroupIds.push(String(reqUser.collectionId));
+    if (Array.isArray(reqUser.groupMemberships)) {
+      for (const m of reqUser.groupMemberships) {
+        const cid = m?.collectionId?._id || m?.collectionId;
+        if (cid) userGroupIds.push(String(cid));
+      }
+    }
+    const allowedGroupIds = [...new Set(userGroupIds)];
+    filter.collectionId = allowedGroupIds.length > 0 ? { $in: allowedGroupIds } : '__none__';
+    filter.userId = { $ne: reqUser.id };
+    filter.incidentType = { $ne: SOS_TYPES.ASSISTANT };
+    filter.status = SOS_STATUS.ACTIVE;
   } else {
-    // Non-admins can only ever see their own SOS records — any
-    // userId/collectionId in the query is ignored, never trusted.
-    // Ordinary Officers (ROLES.USER) can only see their own non-deactivated SOS records.
+    // Default for ROLES.USER: own non-deactivated SOS records (Safety History)
     filter.userId = reqUser.id;
-    if (query.status && query.status !== 'all') filter.status = query.status;
     if (query.status && query.status !== 'all') {
       filter.status = query.status === SOS_STATUS.DEACTIVATED ? '__none__' : query.status;
     } else {
@@ -392,7 +409,11 @@ async function listSos(query, reqUser) {
   }
 
   if (query.incidentType && query.incidentType !== 'all') {
-    filter.incidentType = query.incidentType;
+    if (reqUser.role === ROLES.USER && query.scope === 'feed' && query.incidentType === SOS_TYPES.ASSISTANT) {
+      filter.incidentType = '__none__';
+    } else {
+      filter.incidentType = query.incidentType;
+    }
   }
 
   if (query.startDate || query.endDate) {

@@ -145,24 +145,47 @@ async function listOrganizations(query = {}) {
   ]);
 
   const orgIds = items.map((item) => item._id);
-  const [userCounts, groupCounts, activeSosCounts] = orgIds.length
+  const [userCounts, leaderCounts, groupCounts, activeSosCounts] = orgIds.length
     ? await Promise.all([
         User.aggregate([
-          { $match: { organizationId: { $in: orgIds } } },
+          {
+            $match: {
+              organizationId: { $in: orgIds },
+              role: ROLES.USER,
+              'groupMemberships.role': { $nin: ['boss', 'people leader'] },
+              deletedAt: null,
+              pendingDeletion: { $ne: true },
+            },
+          },
+          { $group: { _id: '$organizationId', count: { $sum: 1 } } },
+        ]),
+        User.aggregate([
+          {
+            $match: {
+              organizationId: { $in: orgIds },
+              deletedAt: null,
+              pendingDeletion: { $ne: true },
+              $or: [
+                { role: ROLES.PEOPLE_LEADER },
+                { 'groupMemberships.role': { $in: ['boss', 'people leader'] } },
+              ],
+            },
+          },
           { $group: { _id: '$organizationId', count: { $sum: 1 } } },
         ]),
         Collection.aggregate([
-          { $match: { organizationId: { $in: orgIds } } },
+          { $match: { organizationId: { $in: orgIds }, pendingDeletion: { $ne: true } } },
           { $group: { _id: '$organizationId', count: { $sum: 1 } } },
         ]),
         Sos.aggregate([
-          { $match: { organizationId: { $in: orgIds }, status: 'active' } },
+          { $match: { organizationId: { $in: orgIds }, status: 'active', pendingDeletion: { $ne: true } } },
           { $group: { _id: '$organizationId', count: { $sum: 1 } } },
         ]),
       ])
-    : [[], [], []];
+    : [[], [], [], []];
 
   const userCountMap = new Map(userCounts.map((r) => [String(r._id), r.count]));
+  const leaderCountMap = new Map(leaderCounts.map((r) => [String(r._id), r.count]));
   const groupCountMap = new Map(groupCounts.map((r) => [String(r._id), r.count]));
   const sosCountMap = new Map(activeSosCounts.map((r) => [String(r._id), r.count]));
 
@@ -170,6 +193,7 @@ async function listOrganizations(query = {}) {
     ...item,
     id: String(item._id),
     summary: {
+      peopleLeaderCount: leaderCountMap.get(String(item._id)) || 0,
       userCount: userCountMap.get(String(item._id)) || 0,
       groupCount: groupCountMap.get(String(item._id)) || 0,
       activeSosCount: sosCountMap.get(String(item._id)) || 0,

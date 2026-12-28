@@ -50,6 +50,7 @@ const deviceSchema = new Schema(
     blockedAt: { type: Date, default: null },
     blockedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     blockReason: { type: String, trim: true, default: '' },
+    sessionRevokedBefore: { type: Date, default: null },
     reactivatedAt: { type: Date, default: null },
     reactivatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     lastLoginAt: { type: Date, default: Date.now },

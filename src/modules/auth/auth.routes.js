@@ -7,6 +7,7 @@ const {
   forgotPasswordValidation,
   resetPasswordValidation,
   mfaCodeValidation,
+  mfaChallengeTokenValidation,
   mfaVerifyChallengeValidation,
   mfaDisableValidation,
 } = require('./auth.validation');
@@ -25,6 +26,9 @@ router.get('/me', authenticate, authController.getMe);
 router.post('/logout', authenticate, authController.logout);
 
 router.post('/mfa/enroll', authenticate, authController.enrollMfa);
+router.post('/mfa/email/enable', authenticate, authController.enableEmailMfa);
+router.post('/mfa/resend', authIpLimiter, authLimiter, mfaChallengeTokenValidation, validateRequest, authController.resendMfaOtp);
+router.post('/mfa/disable/send-otp', authenticate, authController.sendDisableMfaOtp);
 router.post('/mfa/verify-enrollment', authenticate, mfaCodeValidation, validateRequest, authController.verifyMfaEnrollment);
 router.post('/mfa/verify', authIpLimiter, authLimiter, mfaVerifyChallengeValidation, validateRequest, authController.verifyMfaChallenge);
 router.post('/mfa/disable', authenticate, mfaDisableValidation, validateRequest, authController.disableMfa);

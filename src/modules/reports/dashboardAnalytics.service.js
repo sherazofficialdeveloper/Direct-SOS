@@ -125,19 +125,50 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     };
   }
 
-  // People & Group counts
+  // People & Group counts (a user with groupMemberships.role 'boss'/'people leader' is counted as a People Leader, never double-counted as an ordinary User)
+  const ordinaryUserMatch = {
+    ...baseUserFilter,
+    role: ROLES.USER,
+    'groupMemberships.role': { $nin: ['boss', 'people leader'] },
+  };
+  const peopleLeaderMatch = {
+    ...orgFilter,
+    deletedAt: null,
+    pendingDeletion: { $ne: true },
+    $or: [
+      { role: ROLES.PEOPLE_LEADER },
+      { 'groupMemberships.role': { $in: ['boss', 'people leader'] } },
+    ],
+    ...(!isAdmin && leaderGroupIds.length > 0
+      ? {
+          $and: [
+            {
+              $or: [
+                { collectionId: { $in: leaderGroupIds } },
+                { 'groupMemberships.collectionId': { $in: leaderGroupIds } },
+              ],
+            },
+          ],
+        }
+      : {}),
+  };
+
   const [totalUsers, activeUsers, totalPeopleLeaders, totalGroups] = await Promise.all([
-    User.countDocuments({ ...baseUserFilter, role: ROLES.USER }),
-    User.countDocuments({ ...baseUserFilter, role: ROLES.USER, status: USER_STATUS.ACTIVE }),
-    User.countDocuments({ ...orgFilter, role: ROLES.PEOPLE_LEADER, deletedAt: null, pendingDeletion: { $ne: true } }),
+    User.countDocuments(ordinaryUserMatch),
+    User.countDocuments({ ...ordinaryUserMatch, status: USER_STATUS.ACTIVE }),
+    User.countDocuments(peopleLeaderMatch),
     Collection.countDocuments(groupFilter),
   ]);
 
   // Scoped user IDs for People Leader incident/check-in/consent queries
   let scopedUserIds = null;
   if (!isAdmin) {
-    const leaderUsers = await User.find({ ...baseUserFilter, role: ROLES.USER }).select('_id').lean();
-    scopedUserIds = leaderUsers.map((u) => u._id);
+    if (leaderGroupIds.length === 0) {
+      scopedUserIds = [];
+    } else {
+      const leaderUsers = await User.find({ ...baseUserFilter, role: ROLES.USER }).select('_id').lean();
+      scopedUserIds = leaderUsers.map((u) => u._id);
+    }
   }
 
   const sosFilter = {
@@ -196,7 +227,7 @@ async function getDashboardAnalytics(query = {}, reqUser) {
       .populate('collectionId', 'name')
       .populate('organizationId', 'name')
       .sort({ createdAt: -1 })
-      .limit(5)
+      .limit(3)
       .lean(),
     isAdmin
       ? AuditLog.find({ ...orgFilter, ...(hasDateRange ? { timestamp: createdRange } : {}) })
@@ -276,29 +307,32 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     }
   }
 
-  // Monthly Trends (6-month window ending at dateRange.endDate or now)
+  // Monthly Trends (true 6-month window ending at dateRange.endDate or now; never clamped to 30d preset)
   const trendEnd = dateRange.endDate || new Date();
   const monthKeys = buildRecentMonthKeys(6, trendEnd);
   const sixMonthsAgo = new Date(Date.UTC(trendEnd.getUTCFullYear(), trendEnd.getUTCMonth() - 5, 1));
-  const trendStart = dateRange.startDate && dateRange.startDate > sixMonthsAgo ? dateRange.startDate : sixMonthsAgo;
-  const trendRange = { $gte: trendStart, $lte: trendEnd };
+  const trendRange = { $gte: sixMonthsAgo, $lte: trendEnd };
 
-  const aggregateMonthly = (Model, extraMatch) =>
+  const aggOrgFilter = orgScope && mongoose.Types.ObjectId.isValid(String(orgScope))
+    ? { organizationId: new mongoose.Types.ObjectId(String(orgScope)) }
+    : orgFilter;
+
+  const aggregateMonthly = (Model, extraMatch, dateField = 'createdAt') =>
     Model.aggregate([
-      { $match: { ...extraMatch, createdAt: trendRange } },
+      { $match: { ...extraMatch, pendingDeletion: { $ne: true }, [dateField]: trendRange } },
       {
         $group: {
-          _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+          _id: { $dateToString: { format: '%Y-%m', date: `$${dateField}` } },
           count: { $sum: 1 },
         },
       },
     ]);
 
   const [sosTrend, checkInTrend, welfareTrend, yellowTrend] = await Promise.all([
-    aggregateMonthly(Sos, { ...orgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
-    aggregateMonthly(CheckIn, { ...orgFilter, ...(!isAdmin ? { userId: { $in: scopedUserIds } } : {}) }),
-    aggregateMonthly(WelfareCheckCycle, { ...orgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
-    aggregateMonthly(YellowCode, { ...orgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
+    aggregateMonthly(Sos, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
+    aggregateMonthly(CheckIn, { ...aggOrgFilter, ...(!isAdmin ? { userId: { $in: scopedUserIds } } : {}) }, 'checkInAt'),
+    aggregateMonthly(WelfareCheckCycle, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
+    aggregateMonthly(YellowCode, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
   ]);
 
   const toMap = (arr) => new Map(arr.map((x) => [x._id, x.count]));
