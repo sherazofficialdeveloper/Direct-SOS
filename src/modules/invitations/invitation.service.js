@@ -502,7 +502,7 @@ async function acceptInvitation(payload, reqMeta = {}) {
 
   const clientPlatform = String(payload.clientPlatform || reqMeta.clientPlatform || '').trim().toLowerCase();
   if (existing.intendedRole === ROLES.USER && !['android', 'ios'].includes(clientPlatform)) {
-    throw ApiError.forbidden('User accounts can only be activated inside the Direct SOS mobile application (Android or iOS)');
+    throw ApiError.forbidden('User accounts can only be activated inside the Dot SOS mobile application (Android or iOS)');
   }
 
   const duplicateEmailUser = await User.findOne({ email: existing.email, deletedAt: null }).lean();

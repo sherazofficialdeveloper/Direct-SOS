@@ -1,7 +1,7 @@
 {
-  "name": "cogg-sos-backend",
+  "name": "dot-sos-backend",
   "version": "1.0.0",
-  "description": "Backend for the CoGG SOS Emergency Mobile Application",
+  "description": "Backend for the Dot SOS Emergency Mobile Application",
   "main": "src/server.js",
   "type": "commonjs",
   "scripts": {

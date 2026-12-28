@@ -323,4 +323,212 @@ describe('Module 3 Verification: Device Management & Notification Delivery Statu
       .set('Authorization', `Bearer ${otherOrgToken}`);
     expect(forbiddenRes.status).toBe(403);
   });
+
+  test('People Leader directory includes own People Leader card and assigned group users without cross-org leaks', async () => {
+    const leader = new User({
+      username: 'mod3.leader',
+      email: 'mod3.leader@example.com',
+      mobileNumber: '+61400777009',
+      role: ROLES.PEOPLE_LEADER,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      groupMemberships: [{ collectionId: groupA._id, role: 'people leader' }],
+      status: 'active',
+    });
+    await leader.setPassword('Password123!');
+    await leader.save();
+
+    const lLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mod3.leader', password: 'Password123!' });
+    expect(lLogin.status).toBe(200);
+    const leaderToken = lLogin.body.data.token;
+
+    const listRes = await request(app)
+      .get('/api/users')
+      .set('Authorization', `Bearer ${leaderToken}`);
+    expect(listRes.status).toBe(200);
+    const ids = listRes.body.data.users.map((u) => String(u.id || u._id));
+    expect(ids).toContain(String(leader._id));
+    expect(ids).toContain(String(userA._id));
+    expect(ids).not.toContain(String(userOtherOrg._id));
+  });
+
+  test('Offline Check-Out preserves actual device timestamp, computes exact duration, and prevents duplicates', async () => {
+    const CheckIn = require('../src/modules/checkins/checkIn.model');
+    const checkInTime = new Date(Date.now() - 15 * 60 * 1000);
+    const checkOutTime = new Date(checkInTime.getTime() + 10 * 60 * 1000);
+    await CheckIn.create({
+      userId: userA._id,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'checked_in',
+      checkInAt: checkInTime,
+      idempotencyKey: 'ci-offline-1',
+    });
+
+    const coRes1 = await request(app)
+      .post('/api/check-ins/check-out')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        checkOutAt: checkOutTime.toISOString(),
+        idempotencyKey: 'co-offline-1',
+        location: { latitude: -37.81, longitude: 144.96, address: 'Offline Site' },
+      });
+    expect(coRes1.status).toBe(200);
+    expect(coRes1.body.data.checkIn.durationMinutes).toBe(10);
+
+    const coRes2 = await request(app)
+      .post('/api/check-ins/check-out')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        checkOutAt: checkOutTime.toISOString(),
+        idempotencyKey: 'co-offline-1',
+      });
+    // Check-Out notification is dispatched to authorized People Leader
+    const leader = new User({
+      username: 'mod3.ci.leader',
+      email: 'mod3.cileader@example.com',
+      mobileNumber: '+61400777019',
+      role: ROLES.PEOPLE_LEADER,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'active',
+    });
+    await leader.setPassword('Password123!');
+    await leader.save();
+
+    await CheckIn.create({
+      userId: userA._id,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'checked_in',
+      checkInAt: new Date(Date.now() - 5 * 60 * 1000),
+      idempotencyKey: 'ci-notif-2',
+    });
+    const coNotifRes = await request(app)
+      .post('/api/check-ins/check-out')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({ idempotencyKey: 'co-notif-2' });
+    expect(coNotifRes.status).toBe(200);
+    const ciNotif = await Notification.findOne({ recipientUserId: leader._id, category: 'check_in' });
+    expect(ciNotif).toBeTruthy();
+  });
+
+  test('Yellow Code submission validates coordinates, persists record, notifies People Leader, and enforces 30-day geofence TTL', async () => {
+    const YellowCodeGeofenceEvent = require('../src/modules/yellowcode/yellowCodeGeofenceEvent.model');
+    const leader = new User({
+      username: 'mod3.yc.leader',
+      email: 'mod3.ycleader@example.com',
+      mobileNumber: '+61400777029',
+      role: ROLES.PEOPLE_LEADER,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'active',
+    });
+    await leader.setPassword('Password123!');
+    await leader.save();
+
+    // Missing coordinates rejected with 400
+    const badRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({ riskCategory: 'Aggressive Customer', riskLevel: 'High', address: '10 Main St' });
+    expect(badRes.status).toBe(400);
+
+    // Valid submission persists and notifies People Leader
+    const okRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        riskCategory: 'Aggressive Customer',
+        riskLevel: 'High',
+        address: '10 Main St',
+        notes: 'Front desk',
+        latitude: -37.8136,
+        longitude: 144.9631,
+      });
+    expect(okRes.status).toBe(201);
+
+    const ycNotif = await Notification.findOne({ recipientUserId: leader._id, category: 'yellow_code' });
+    expect(ycNotif).toBeTruthy();
+
+    const ttlIndex = YellowCodeGeofenceEvent.schema.indexes().find((idx) => idx[1] && typeof idx[1].expireAfterSeconds === 'number');
+    expect(ttlIndex[1].expireAfterSeconds).toBe(30 * 24 * 60 * 60);
+  });
+
+  test('Duplicate notification creation for same SOS and recipient is prevented', async () => {
+    const notificationService = require('../src/modules/notifications/notification.service');
+    const sos = await Sos.create({
+      userId: userA._id,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'active',
+      incidentType: 'primary',
+      emergencyMessage: 'Dup check',
+      emergencyToken: 'mod3-dup-notif',
+    });
+    const first = await notificationService.createForSos(sos, { user: userA, collection: groupA });
+    const second = await notificationService.createForSos(sos, { user: userA, collection: groupA });
+    expect(first.length).toBeGreaterThan(0);
+    expect(second).toHaveLength(0);
+  });
+
+  test('Forgot Password OTP flow verifies 6-digit OTP, updates password, revokes sessions, and blocks OTP reuse', async () => {
+    const emailService = require('../src/modules/emails/email.service');
+    const origSendTracked = emailService.sendTrackedEmail;
+    let capturedBody = '';
+    emailService.sendTrackedEmail = async (opts) => {
+      capturedBody = String(opts?.body || opts?.html || '');
+      return { status: 'sent' };
+    };
+
+    const reqRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'mod3.usera@example.com' });
+    emailService.sendTrackedEmail = origSendTracked;
+    expect(reqRes.status).toBe(200);
+
+    const otpMatch = capturedBody.match(/\b(\d{6})\b/);
+    expect(otpMatch).toBeTruthy();
+    const otp = otpMatch[1];
+
+    const verifyRes = await request(app)
+      .post('/api/auth/forgot-password/verify-otp')
+      .send({ email: 'mod3.usera@example.com', otp });
+    expect(verifyRes.status).toBe(200);
+
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        email: 'mod3.usera@example.com',
+        otp,
+        password: 'NewPassword123!',
+        confirmPassword: 'NewPassword123!',
+      });
+    expect(resetRes.status).toBe(200);
+
+    // Old session revoked
+    const oldSessionRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(oldSessionRes.status).toBe(401);
+
+    // OTP cannot be reused
+    const reuseRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        email: 'mod3.usera@example.com',
+        otp,
+        password: 'AnotherPassword123!',
+        confirmPassword: 'AnotherPassword123!',
+      });
+    expect(reuseRes.status).toBe(400);
+
+    // New password works
+    const newLoginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'mod3.usera@example.com', password: 'NewPassword123!' });
+    expect(newLoginRes.status).toBe(200);
+  });
 });

@@ -48,7 +48,7 @@ async function createYellowCode(reqUser, body = {}) {
     user?.collectionId ||
     (user?.groupMemberships?.length ? (user.groupMemberships[0].collectionId?._id || user.groupMemberships[0].collectionId) : null);
 
-  return YellowCode.create({
+  const created = await YellowCode.create({
     createdBy: reqUser.id,
     collectionId: primaryCollectionId,
     organizationId: user?.organizationId || null,
@@ -60,6 +60,41 @@ async function createYellowCode(reqUser, body = {}) {
     longitude: lng,
     status: YELLOW_STATUS.ACTIVE,
   });
+
+  // Notify authorized People Leaders in the organization/group (non-blocking)
+  if (user?.organizationId) {
+    const leaderQuery = {
+      organizationId: user.organizationId,
+      deletedAt: null,
+      status: 'active',
+      _id: { $ne: reqUser.id },
+      $or: [
+        { role: ROLES.PEOPLE_LEADER },
+        ...(primaryCollectionId
+          ? [{ groupMemberships: { $elemMatch: { collectionId: primaryCollectionId, role: { $in: ['boss', 'people leader'] } } } }]
+          : []),
+      ],
+    };
+    const leaders = await User.find(leaderQuery).select('_id pushTokens').lean().catch(() => []);
+    if (leaders.length > 0) {
+      const title = `Yellow Code (${created.riskLevel} Risk)`;
+      const bodyText = `${created.riskCategory || 'Hazard'} reported at ${created.address || 'marked location'}`;
+      await Notification.insertMany(
+        leaders.map((l) => ({
+          recipientUserId: l._id,
+          organizationId: user.organizationId,
+          category: 'yellow_code',
+          title,
+          body: bodyText,
+          deliveryStatus: 'pending',
+          metadata: { yellowCodeId: String(created._id), riskLevel: created.riskLevel },
+        })),
+        { ordered: false }
+      ).catch(() => {});
+    }
+  }
+
+  return created;
 }
 
 async function checkProximity(reqUser, { latitude, longitude }) {

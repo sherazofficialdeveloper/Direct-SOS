@@ -1,4 +1,4 @@
-# Direct SOS — User-Owned Production Deployment & Operational Checklist
+# Dot SOS — User-Owned Production Deployment & Operational Checklist
 
 These 18 items cannot be executed from local application code and must be completed by the system owner / operations team:
 

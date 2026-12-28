@@ -240,21 +240,32 @@ describe('Final Production Readiness Fixes', () => {
       .set('Authorization', `Bearer ${oldToken}`)
       .expect(200);
 
-    // Manually test reset flow using a fresh raw token hashed with sha256
+    // Manually test OTP reset flow using a fresh 6-digit OTP hashed with sha256(email:otp)
     const crypto = require('crypto');
-    const rawToken = 'test-reset-token-12345';
-    tokenDoc.tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const rawOtp = '654321';
+    tokenDoc.email = 'reset.user@testorg.example';
+    tokenDoc.tokenHash = crypto.createHash('sha256').update(`reset.user@testorg.example:${rawOtp}`).digest('hex');
     await tokenDoc.save();
 
     const resetRes = await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: rawToken, password: 'NewStrongPass123!' });
+      .send({
+        email: 'reset.user@testorg.example',
+        otp: rawOtp,
+        password: 'NewStrongPass123!',
+        confirmPassword: 'NewStrongPass123!',
+      });
     expect(resetRes.status).toBe(200);
 
-    // Reusing same token fails
+    // Reusing same OTP fails
     await request(app)
       .post('/api/auth/reset-password')
-      .send({ token: rawToken, password: 'AnotherPass123!' })
+      .send({
+        email: 'reset.user@testorg.example',
+        otp: rawOtp,
+        password: 'AnotherPass123!',
+        confirmPassword: 'AnotherPass123!',
+      })
       .expect(400);
 
     // Old JWT is invalidated
@@ -309,6 +320,6 @@ describe('Final Production Readiness Fixes', () => {
 
     const resetRes = await request(app).get('/reset-password?token=sample');
     expect(resetRes.status).toBe(200);
-    expect(resetRes.text).toContain('Reset Direct SOS Password');
+    expect(resetRes.text).toContain('Reset Dot SOS Password');
   });
 });

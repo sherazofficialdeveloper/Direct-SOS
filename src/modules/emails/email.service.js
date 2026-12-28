@@ -178,7 +178,7 @@ async function resolveBroadcastRecipients(payload, reqUser) {
       return {
         scope: 'groups',
         organizationId: targetOrgId,
-        organizationName: orgDoc?.name || 'Direct SOS',
+        organizationName: orgDoc?.name || 'Dot SOS',
         recipientRoles,
         groupIds: [],
         recipients: [],
@@ -247,7 +247,7 @@ async function resolveBroadcastRecipients(payload, reqUser) {
   return {
     scope,
     organizationId: targetOrgId,
-    organizationName: orgDoc?.name || (scope === 'all_organizations' ? 'All Direct SOS Organizations' : 'Direct SOS'),
+    organizationName: orgDoc?.name || (scope === 'all_organizations' ? 'All Dot SOS Organizations' : 'Dot SOS'),
     recipientRoles,
     groupIds,
     recipients: deduped,

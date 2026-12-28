@@ -13,7 +13,7 @@ const downloadTemplate = asyncHandler(async (req, res) => {
   );
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="directsos-${entity}-template.xlsx"`
+    `attachment; filename="dotsos-${entity}-template.xlsx"`
   );
   res.status(httpStatus.OK).send(buffer);
 });
@@ -27,7 +27,7 @@ const exportEntity = asyncHandler(async (req, res) => {
   );
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="directsos-${entity}-export.xlsx"`
+    `attachment; filename="dotsos-${entity}-export.xlsx"`
   );
   res.status(httpStatus.OK).send(buffer);
 });

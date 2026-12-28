@@ -1,6 +1,6 @@
-# CoGG SOS Backend
+# Dot SOS Backend
 
-Backend for the CoGG SOS Emergency Mobile Application.
+Backend for the Dot SOS Emergency Mobile Application.
 
 ## Status
 

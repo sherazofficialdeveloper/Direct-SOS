@@ -320,6 +320,27 @@ async function listUsers(query = {}, reqUser = null) {
     if (Object.keys(orgFilter).length > 0) {
       andConditions.push(orgFilter);
     }
+    if (reqUser.role === ROLES.PEOPLE_LEADER) {
+      const leaderGroupIds = [];
+      if (reqUser.collectionId) leaderGroupIds.push(String(reqUser.collectionId?._id || reqUser.collectionId));
+      if (Array.isArray(reqUser.groupMemberships)) {
+        for (const m of reqUser.groupMemberships) {
+          const cid = m?.collectionId?._id || m?.collectionId;
+          if (cid) leaderGroupIds.push(String(cid));
+        }
+      }
+      const uniqueGroupIds = [...new Set(leaderGroupIds)].map((id) =>
+        mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : id
+      );
+      andConditions.push({
+        $or: [
+          { _id: mongoose.Types.ObjectId.isValid(String(reqUser.id)) ? new mongoose.Types.ObjectId(String(reqUser.id)) : reqUser.id },
+          ...(uniqueGroupIds.length > 0
+            ? [{ collectionId: { $in: uniqueGroupIds } }, { 'groupMemberships.collectionId': { $in: uniqueGroupIds } }]
+            : []),
+        ],
+      });
+    }
   } else if (query.organizationId) {
     andConditions.push({ organizationId: query.organizationId });
   }

@@ -105,10 +105,15 @@ async function createForSos(sos, { user, collection }) {
   const recipients = await getRecipientsForSos(sos);
   if (recipients.length === 0) return [];
 
+  const existingRows = await Notification.find({ sosId: sos._id }).select('recipientUserId').lean();
+  const existingRecipientIds = new Set(existingRows.map((r) => String(r.recipientUserId)));
+  const pendingRecipients = recipients.filter((r) => !existingRecipientIds.has(String(r._id)));
+  if (pendingRecipients.length === 0) return [];
+
   const title = `SOS Alert — ${user.username}`;
   const body = `Collection: ${collection.name}`;
 
-  const docs = recipients.map((recipient) => ({
+  const docs = pendingRecipients.map((recipient) => ({
     sosId: sos._id,
     recipientUserId: recipient._id,
     organizationId: sos.organizationId || recipient.organizationId || null,
@@ -118,7 +123,7 @@ async function createForSos(sos, { user, collection }) {
   }));
 
   const created = await Notification.insertMany(docs);
-  return created.map((doc, i) => ({ notification: doc, recipient: recipients[i] }));
+  return created.map((doc, i) => ({ notification: doc, recipient: pendingRecipients[i] }));
 }
 
 /**

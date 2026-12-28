@@ -305,7 +305,7 @@ async function deliverMonthlyReport({ report, recipientEmail, orgName, workbookB
       html: template.html,
       attachments: [
         {
-          filename: report.fileName || `directsos-${report.periodKey}.xlsx`,
+          filename: report.fileName || `dotsos-${report.periodKey}.xlsx`,
           content: workbookBuffer,
           contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         },
@@ -428,7 +428,7 @@ async function generateOrGetMonthlyReport({
       return { groupName: group.name, rows };
     });
 
-    const fileName = `directsos-${organization.code}-${period.periodKey}-${scopeType}.xlsx`;
+    const fileName = `dotsos-${organization.code}-${period.periodKey}-${scopeType}.xlsx`;
     const workbookBuffer = await buildMonthlyWorkbook({
       orgName: organization.name,
       periodKey: period.periodKey,
@@ -647,7 +647,7 @@ async function downloadMonthlyReportBuffer(reportId, reqUser) {
   const fileBuffer = await readStorageBuffer(report.storageRef);
   return {
     buffer: fileBuffer,
-    fileName: report.fileName || `directsos-${report.periodKey}.xlsx`,
+    fileName: report.fileName || `dotsos-${report.periodKey}.xlsx`,
   };
 }
 
@@ -664,7 +664,7 @@ async function retryMonthlyReportDelivery(reportId, reqUser) {
   await deliverMonthlyReport({
     report,
     recipientEmail,
-    orgName: org?.name || 'Direct SOS',
+    orgName: org?.name || 'Dot SOS',
     workbookBuffer,
   });
 

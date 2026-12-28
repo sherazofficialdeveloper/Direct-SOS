@@ -1,4 +1,4 @@
-# Direct SOS — Backup & Disaster Recovery Runbook
+# Dot SOS — Backup & Disaster Recovery Runbook
 
 ## 1. Automated Code Utilities
 - **Logical Backup + SHA-256 Manifest:** `backend/scripts/backup-mongodb.js`

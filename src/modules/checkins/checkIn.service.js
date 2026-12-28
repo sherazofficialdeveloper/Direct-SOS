@@ -1,6 +1,7 @@
 const CheckIn = require('./checkIn.model');
 const { CHECKIN_STATUS } = require('./checkIn.model');
 const User = require('../users/user.model');
+const Notification = require('../notifications/notification.model');
 const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
@@ -80,20 +81,68 @@ async function checkIn(reqUser, body = {}) {
 }
 
 async function checkOut(reqUser, body = {}) {
+  if (body.idempotencyKey) {
+    const existingByKey = await CheckIn.findOne({ userId: reqUser.id, checkOutIdempotencyKey: body.idempotencyKey });
+    if (existingByKey) return existingByKey;
+  }
+
   const active = await CheckIn.findOne({ userId: reqUser.id, status: CHECKIN_STATUS.CHECKED_IN });
   if (!active) {
     throw ApiError.conflict('No active Check-In session found to Check Out.');
   }
 
   const now = new Date();
-  const durationMinutes = Math.max(0, Math.round((now.getTime() - active.checkInAt.getTime()) / 60000));
+  let effectiveCheckOutAt = now;
+  if (body.checkOutAt) {
+    const parsed = new Date(body.checkOutAt);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() <= now.getTime() + 60_000 && parsed.getTime() >= active.checkInAt.getTime()) {
+      effectiveCheckOutAt = parsed;
+    }
+  }
+  const durationMinutes = Math.max(0, Math.round((effectiveCheckOutAt.getTime() - active.checkInAt.getTime()) / 60000));
 
   active.status = CHECKIN_STATUS.CHECKED_OUT;
-  active.checkOutAt = now;
+  active.checkOutAt = effectiveCheckOutAt;
   active.durationMinutes = durationMinutes;
   active.durationLabel = formatDuration(durationMinutes);
   active.checkOutLocation = normalizeCheckInLocation(body.location);
+  if (body.idempotencyKey) {
+    active.checkOutIdempotencyKey = body.idempotencyKey;
+  }
   await active.save();
+
+  // Notify authorized People Leaders in the organization/group (non-blocking)
+  if (active.organizationId) {
+    const leaders = await User.find({
+      organizationId: active.organizationId,
+      deletedAt: null,
+      status: 'active',
+      _id: { $ne: reqUser.id },
+      $or: [
+        { role: ROLES.PEOPLE_LEADER },
+        ...(active.collectionId
+          ? [{ groupMemberships: { $elemMatch: { collectionId: active.collectionId, role: { $in: ['boss', 'people leader'] } } } }]
+          : []),
+      ],
+    })
+      .select('_id')
+      .lean()
+      .catch(() => []);
+    if (leaders.length > 0) {
+      await Notification.insertMany(
+        leaders.map((l) => ({
+          recipientUserId: l._id,
+          organizationId: active.organizationId,
+          category: 'check_in',
+          title: 'Member Checked Out',
+          body: `${reqUser.username || 'Member'} checked out (${active.durationLabel}).`,
+          deliveryStatus: 'pending',
+          metadata: { checkInId: String(active._id), durationMinutes },
+        })),
+        { ordered: false }
+      ).catch(() => {});
+    }
+  }
 
   return active;
 }

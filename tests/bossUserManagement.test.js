@@ -219,11 +219,11 @@ describe('Admin Panel User Management & Add Boss Feature', () => {
     expect(loginRes.status).toBe(200);
     const bossToken = loginRes.body.data.token;
 
-    // Try accessing Admin Users list
+    // People Leader can view scoped Users directory (self + assigned group users), but cannot create bosses/users
     const usersRes = await request(app)
       .get('/api/users')
       .set('Authorization', `Bearer ${bossToken}`);
-    expect(usersRes.status).toBe(403);
+    expect(usersRes.status).toBe(200);
 
     // Try creating another boss
     const createBossRes = await request(app)

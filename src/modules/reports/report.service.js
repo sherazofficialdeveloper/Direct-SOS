@@ -497,7 +497,7 @@ function buildPdfBuffer(report) {
   const meta = report.reportMeta || {};
   const rows = (report.records || []).slice(0, 40);
   const lines = [
-    `Direct SOS Report - ${String(meta.category || '').toUpperCase()}`,
+    `Dot SOS Report - ${String(meta.category || '').toUpperCase()}`,
     `Range: ${meta.dateLabel || 'All'}`,
     `Generated: ${meta.generatedAt || new Date().toISOString()}`,
     `Total Records: ${(report.records || []).length}`,

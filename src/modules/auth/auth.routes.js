@@ -5,6 +5,7 @@ const authenticate = require('../../middlewares/authenticate');
 const {
   loginValidation,
   forgotPasswordValidation,
+  verifyResetOtpValidation,
   resetPasswordValidation,
   mfaCodeValidation,
   mfaChallengeTokenValidation,
@@ -19,6 +20,7 @@ const router = express.Router();
 // than the general API to slow down credential-stuffing attempts.
 router.post('/login', authIpLimiter, authLimiter, loginValidation, validateRequest, authController.login);
 router.post('/forgot-password', authIpLimiter, authLimiter, forgotPasswordValidation, validateRequest, authController.forgotPassword);
+router.post('/forgot-password/verify-otp', authIpLimiter, authLimiter, verifyResetOtpValidation, validateRequest, authController.verifyResetOtp);
 router.post('/reset-password', authIpLimiter, authLimiter, resetPasswordValidation, validateRequest, authController.resetPassword);
 // GET /api/auth/me — returns the authenticated user's identity as read
 // fresh from the database by the `authenticate` middleware.

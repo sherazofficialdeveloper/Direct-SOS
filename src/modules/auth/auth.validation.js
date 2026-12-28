@@ -34,15 +34,40 @@ const forgotPasswordValidation = [
     .normalizeEmail(),
 ];
 
-const resetPasswordValidation = [
-  body('token')
+const verifyResetOtpValidation = [
+  body('email')
     .trim()
     .notEmpty()
-    .withMessage('Reset token is required'),
+    .withMessage('Email address is required')
+    .isEmail()
+    .withMessage('Enter a valid email address')
+    .normalizeEmail(),
+  body('otp')
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage('Enter the 6-digit verification OTP'),
+];
+
+const resetPasswordValidation = [
+  body('email')
+    .trim()
+    .notEmpty()
+    .withMessage('Email address is required')
+    .isEmail()
+    .withMessage('Enter a valid email address')
+    .normalizeEmail(),
+  body('otp')
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage('Enter the 6-digit verification OTP'),
   body('password')
     .isString()
     .isLength({ min: 8, max: 128 })
     .withMessage('Password must be between 8 and 128 characters'),
+  body('confirmPassword')
+    .isString()
+    .custom((val, { req }) => val === req.body.password)
+    .withMessage('Passwords do not match'),
 ];
 
 const mfaCodeValidation = [
@@ -76,6 +101,7 @@ const mfaDisableValidation = [
 module.exports = {
   loginValidation,
   forgotPasswordValidation,
+  verifyResetOtpValidation,
   resetPasswordValidation,
   mfaCodeValidation,
   mfaChallengeTokenValidation,

@@ -42,6 +42,7 @@ const checkInSchema = new Schema(
     checkInLocation: { type: checkInLocationSchema, default: () => ({}) },
     checkOutLocation: { type: checkInLocationSchema, default: () => ({}) },
     idempotencyKey: { type: String, default: undefined },
+    checkOutIdempotencyKey: { type: String, default: undefined },
     pendingDeletion: { type: Boolean, default: false },
     legalHold: { type: Boolean, default: false },
   },

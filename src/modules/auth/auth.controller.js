@@ -145,13 +145,22 @@ const forgotPassword = asyncHandler(async (req, res) => {
   const result = await authService.requestPasswordReset(req.body.email);
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
-    message: 'If an account matches that email, a password reset link has been sent.',
+    message: 'If an account matches that email, a 6-digit OTP has been sent.',
     data: result,
   });
 });
 
+const verifyResetOtp = asyncHandler(async (req, res) => {
+  const result = await authService.verifyPasswordResetOtp(req.body.email, req.body.otp);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'OTP verified', data: result });
+});
+
 const resetPassword = asyncHandler(async (req, res) => {
-  const result = await authService.resetPassword(req.body.token, req.body.password);
+  const result = await authService.resetPassword({
+    email: req.body.email,
+    otp: req.body.otp,
+    newPassword: req.body.password,
+  });
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
     message: 'Password has been reset successfully. Please sign in with your new password.',
@@ -164,6 +173,7 @@ module.exports = {
   getMe,
   logout,
   forgotPassword,
+  verifyResetOtp,
   resetPassword,
   enrollMfa,
   enableEmailMfa,

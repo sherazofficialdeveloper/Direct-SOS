@@ -10,11 +10,25 @@ const passwordResetTokenSchema = new Schema(
       required: true,
       index: true,
     },
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
     tokenHash: {
       type: String,
       required: true,
       unique: true,
       select: false,
+    },
+    attempts: {
+      type: Number,
+      default: 0,
+    },
+    verifiedAt: {
+      type: Date,
+      default: null,
     },
     expiresAt: {
       type: Date,

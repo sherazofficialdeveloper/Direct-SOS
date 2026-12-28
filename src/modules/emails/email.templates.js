@@ -26,7 +26,7 @@ function renderBrandedLayout({ title, subtitle, innerHtml }) {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E4E4E7;">
           <tr>
             <td style="background-color:#E4002B;padding:18px 24px;">
-              <div style="color:#FFFFFF;font-size:18px;font-weight:700;letter-spacing:0.2px;">Direct SOS</div>
+              <div style="color:#FFFFFF;font-size:18px;font-weight:700;letter-spacing:0.2px;">Dot SOS</div>
               ${subtitle ? `<div style="color:#FFE4E6;font-size:12px;margin-top:4px;">${escapeHtml(subtitle)}</div>` : ''}
             </td>
           </tr>
@@ -37,7 +37,7 @@ function renderBrandedLayout({ title, subtitle, innerHtml }) {
           </tr>
           <tr>
             <td style="background-color:#FAFAFA;padding:14px 24px;border-top:1px solid #E4E4E7;font-size:12px;color:#71717A;">
-              Direct SOS Safety Platform &middot; Automated security notification. Please do not share private links or credentials.
+              Dot SOS Safety Platform &middot; Automated security notification. Please do not share private links or credentials.
             </td>
           </tr>
         </table>
@@ -62,35 +62,35 @@ function userInvitationTemplate({
   const expiryIso = new Date(expiresAt).toISOString();
   const greeting = safeName ? `Hello ${safeName},` : 'Hello,';
 
-  const subject = `Direct SOS Invitation — Join ${safeOrg} (User)`;
+  const subject = `Dot SOS Invitation — Join ${safeOrg} (User)`;
   const body = [
     greeting,
     '',
-    `You have been invited to join ${safeOrg} on Direct SOS as a User.`,
+    `You have been invited to join ${safeOrg} on Dot SOS as a User.`,
     '',
     `Invitation Link: ${universalUrl}`,
     `Mobile App Link: ${deepLinkUrl}`,
     '',
     `This single-use invitation expires in 24 hours (${expiryIso}).`,
-    'For your security, no password is included in this email. Activation is available only inside the Direct SOS mobile application (Android or iOS).',
-    `1. If Direct SOS is already installed, open the link above to set your password inside the app.`,
-    `2. If Direct SOS is not installed:\n   - Android (Google Play): ${playStoreUrl}\n   - iOS (App Store): ${appStoreUrl}`,
+    'For your security, no password is included in this email. Activation is available only inside the Dot SOS mobile application (Android or iOS).',
+    `1. If Dot SOS is already installed, open the link above to set your password inside the app.`,
+    `2. If Dot SOS is not installed:\n   - Android (Google Play): ${playStoreUrl}\n   - iOS (App Store): ${appStoreUrl}`,
     `3. After installation, open this invitation link again to complete activation.`,
     '',
-    'Direct SOS Security Team',
+    'Dot SOS Security Team',
   ].join('\n');
 
   const innerHtml = `
     <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
-    <p style="margin:0 0 16px;">You have been invited to join <strong>${escapeHtml(safeOrg)}</strong> on <strong>Direct SOS</strong> as a <strong>User</strong>.</p>
+    <p style="margin:0 0 16px;">You have been invited to join <strong>${escapeHtml(safeOrg)}</strong> on <strong>Dot SOS</strong> as a <strong>User</strong>.</p>
     <p style="margin:0 0 20px;">
-      <a href="${escapeHtml(universalUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;">Accept Direct SOS Invitation</a>
+      <a href="${escapeHtml(universalUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;">Accept Dot SOS Invitation</a>
     </p>
     <p style="margin:0 0 12px;font-size:13px;color:#52525B;">
       <strong>Valid for 24 hours</strong> (expires ${escapeHtml(expiryIso)}). Single-use link. No password is included in this email.
     </p>
     <div style="background-color:#F4F4F5;border-radius:8px;padding:12px 14px;font-size:13px;color:#3F3F46;">
-      <strong>Mobile App Required:</strong> User accounts can only be activated inside the Direct SOS mobile app.<br/>
+      <strong>Mobile App Required:</strong> User accounts can only be activated inside the Dot SOS mobile app.<br/>
       Android: <a href="${escapeHtml(playStoreUrl)}">Google Play</a> &middot; iOS: <a href="${escapeHtml(appStoreUrl)}">App Store</a><br/>
       After installing the app, open this invitation link again.
     </div>
@@ -122,11 +122,11 @@ function peopleLeaderInvitationTemplate({
   const tokenMatch = /token=([^&#]+)/.exec(universalUrl || '');
   const webLink = tokenMatch ? `${webPortalUrl}/invite?token=${tokenMatch[1]}` : webPortalUrl;
 
-  const subject = `Direct SOS Invitation — Join ${safeOrg} (People Leader)`;
+  const subject = `Dot SOS Invitation — Join ${safeOrg} (People Leader)`;
   const body = [
     greeting,
     '',
-    `You have been invited to join ${safeOrg} on Direct SOS as a People Leader.`,
+    `You have been invited to join ${safeOrg} on Dot SOS as a People Leader.`,
     '',
     `Invitation Link: ${universalUrl}`,
     `Mobile App Link: ${deepLinkUrl}`,
@@ -135,12 +135,12 @@ function peopleLeaderInvitationTemplate({
     `This single-use invitation expires in 24 hours (${expiryIso}).`,
     'For your security, no password is included in this email. You will create your own password during activation.',
     '',
-    'Direct SOS Security Team',
+    'Dot SOS Security Team',
   ].join('\n');
 
   const innerHtml = `
     <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
-    <p style="margin:0 0 16px;">You have been invited to join <strong>${escapeHtml(safeOrg)}</strong> on <strong>Direct SOS</strong> as a <strong>People Leader</strong>.</p>
+    <p style="margin:0 0 16px;">You have been invited to join <strong>${escapeHtml(safeOrg)}</strong> on <strong>Dot SOS</strong> as a <strong>People Leader</strong>.</p>
     <p style="margin:0 0 20px;">
       <a href="${escapeHtml(universalUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;">Accept People Leader Invitation</a>
     </p>
@@ -168,10 +168,10 @@ function monthlyReportTemplate({ organizationName, periodKey, timezone, metricsS
   const safeOrg = stripCrLf(organizationName);
   const safePeriod = stripCrLf(periodKey);
   const safeTz = stripCrLf(timezone);
-  const subject = `Direct SOS Monthly Report — ${safeOrg} (${safePeriod})`;
+  const subject = `Dot SOS Monthly Report — ${safeOrg} (${safePeriod})`;
 
   const body = [
-    `Attached is your consolidated Direct SOS monthly safety report for ${safeOrg} covering ${safePeriod} (${safeTz}).`,
+    `Attached is your consolidated Dot SOS monthly safety report for ${safeOrg} covering ${safePeriod} (${safeTz}).`,
     '',
     `Summary:`,
     `- Total Incidents & Alerts: ${metricsSnapshot.totalSos ?? 0}`,
@@ -181,11 +181,11 @@ function monthlyReportTemplate({ organizationName, periodKey, timezone, metricsS
     `- Welfare Check: ${metricsSnapshot.welfareCheckCount ?? 0}`,
     `- Check-Ins: ${metricsSnapshot.checkInCount ?? 0}`,
     '',
-    'Direct SOS Reporting Service',
+    'Dot SOS Reporting Service',
   ].join('\n');
 
   const innerHtml = `
-    <p style="margin:0 0 14px;">Attached is your consolidated <strong>Direct SOS</strong> monthly safety report for <strong>${escapeHtml(safeOrg)}</strong> covering <strong>${escapeHtml(safePeriod)}</strong> (${escapeHtml(safeTz)}).</p>
+    <p style="margin:0 0 14px;">Attached is your consolidated <strong>Dot SOS</strong> monthly safety report for <strong>${escapeHtml(safeOrg)}</strong> covering <strong>${escapeHtml(safePeriod)}</strong> (${escapeHtml(safeTz)}).</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:13px;background-color:#FAFAFA;border:1px solid #E4E4E7;">
       <tr><td>Total Incidents &amp; Alerts</td><td align="right"><strong>${escapeHtml(metricsSnapshot.totalSos ?? 0)}</strong></td></tr>
       <tr><td>Primary SOS</td><td align="right"><strong>${escapeHtml(metricsSnapshot.primarySos ?? 0)}</strong></td></tr>
@@ -208,11 +208,11 @@ function monthlyReportTemplate({ organizationName, periodKey, timezone, metricsS
 }
 
 function announcementTemplate({ organizationName, title, messageBody, senderName, senderRole }) {
-  const safeOrg = stripCrLf(organizationName || 'Direct SOS');
+  const safeOrg = stripCrLf(organizationName || 'Dot SOS');
   const safeTitle = stripCrLf(title);
-  const safeSender = stripCrLf(senderName || 'Direct SOS Administrator');
+  const safeSender = stripCrLf(senderName || 'Dot SOS Administrator');
   const safeRole = stripCrLf(senderRole || 'Administrator');
-  const subject = `[Direct SOS] ${safeTitle}`;
+  const subject = `[Dot SOS] ${safeTitle}`;
 
   const body = [
     `${safeTitle}`,
@@ -221,7 +221,7 @@ function announcementTemplate({ organizationName, title, messageBody, senderName
     '',
     String(messageBody || '').trim(),
     '',
-    'Direct SOS Communications',
+    'Dot SOS Communications',
   ].join('\n');
 
   const safeBodyHtml = escapeHtml(String(messageBody || '').trim()).replace(/\r?\n/g, '<br/>');
@@ -245,11 +245,11 @@ function announcementTemplate({ organizationName, title, messageBody, senderName
 function passwordResetTemplate({ fullName, username, resetUrl, deepLinkUrl, expiresAt }) {
   const safeName = stripCrLf(fullName || username || 'there');
   const expiresLabel = expiresAt ? new Date(expiresAt).toLocaleString() : '1 hour';
-  const subject = 'Direct SOS — Password Reset Request';
+  const subject = 'Dot SOS — Password Reset Request';
   const body = [
     `Hello ${safeName},`,
     '',
-    'We received a request to reset your Direct SOS password.',
+    'We received a request to reset your Dot SOS password.',
     '',
     `Reset link (valid until ${expiresLabel}): ${resetUrl}`,
     deepLinkUrl ? `Mobile app link: ${deepLinkUrl}` : '',
@@ -259,14 +259,14 @@ function passwordResetTemplate({ fullName, username, resetUrl, deepLinkUrl, expi
 
   const innerHtml = `
     <p style="margin:0 0 12px;">Hello <strong>${escapeHtml(safeName)}</strong>,</p>
-    <p style="margin:0 0 16px;">We received a request to reset your <strong>Direct SOS</strong> account password.</p>
+    <p style="margin:0 0 16px;">We received a request to reset your <strong>Dot SOS</strong> account password.</p>
     <p style="margin:0 0 18px;">
       <a href="${escapeHtml(resetUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px;">
         Reset Password
       </a>
     </p>
     <p style="margin:0 0 8px;font-size:12px;color:#52525B;">This single-use link expires on <strong>${escapeHtml(expiresLabel)}</strong>.</p>
-    ${deepLinkUrl ? `<p style="margin:0 0 8px;font-size:12px;color:#52525B;">Direct SOS app link: <a href="${escapeHtml(deepLinkUrl)}" style="color:#E4002B;">${escapeHtml(deepLinkUrl)}</a></p>` : ''}
+    ${deepLinkUrl ? `<p style="margin:0 0 8px;font-size:12px;color:#52525B;">Dot SOS app link: <a href="${escapeHtml(deepLinkUrl)}" style="color:#E4002B;">${escapeHtml(deepLinkUrl)}</a></p>` : ''}
     <p style="margin:12px 0 0;font-size:12px;color:#71717A;">If you did not request this change, you can safely ignore this email.</p>
   `;
 

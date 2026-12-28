@@ -17,14 +17,14 @@ const userController = require('./user.controller');
 const router = express.Router();
 
 router.patch('/me', authenticate, updateMyProfileValidation, validateRequest, userController.updateMyProfile);
+router.get('/', authenticate, authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listUsersValidation, validateRequest, userController.listUsers);
 
-// Management routes are Admin-only. The /me route above is the sole
+// Remaining management routes are Admin-only. The /me route above is the sole
 // authenticated self-service profile endpoint.
 router.use(authenticate, authorize(ROLES.ADMIN));
 
 router.post('/boss', createBossValidation, validateRequest, userController.createOrAssignBoss);
 router.post('/', createUserValidation, validateRequest, userController.createUser);
-router.get('/', listUsersValidation, validateRequest, userController.listUsers);
 router.get('/:id', userIdParamValidation, validateRequest, userController.getUser);
 router.patch('/:id', updateUserValidation, validateRequest, userController.updateUser);
 router.patch('/:id/password', setPasswordValidation, validateRequest, userController.setPassword);

@@ -177,8 +177,8 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
       const expiresAt = new Date(now.getTime() + MFA_EMAIL_OTP_TTL_MS);
       await deliverEmailOtpOrThrow({
         user,
-        subject: 'Direct SOS Sign-In Verification Code',
-        heading: 'Use this one-time verification code to complete your Direct SOS sign-in:',
+        subject: 'Dot SOS Sign-In Verification Code',
+        heading: 'Use this one-time verification code to complete your Dot SOS sign-in:',
         code: otp,
         note: 'This code expires in 10 minutes and can only be used once.',
       });
@@ -369,9 +369,9 @@ async function enableEmailMfa(reqUser) {
 
   const delivery = await emailProvider.send({
     to: user.email,
-    subject: 'Direct SOS Email Two-Factor Authentication Enabled',
-    text: 'Email OTP two-factor authentication has been enabled on your Direct SOS account. Every sign-in will now require a one-time code sent to this email address.',
-    html: '<p>Email OTP two-factor authentication has been enabled on your Direct SOS account.</p><p>Every sign-in will now require a one-time code sent to this email address.</p>',
+    subject: 'Dot SOS Email Two-Factor Authentication Enabled',
+    text: 'Email OTP two-factor authentication has been enabled on your Dot SOS account. Every sign-in will now require a one-time code sent to this email address.',
+    html: '<p>Email OTP two-factor authentication has been enabled on your Dot SOS account.</p><p>Every sign-in will now require a one-time code sent to this email address.</p>',
   });
   if (delivery?.status === 'failed' || (process.env.NODE_ENV !== 'test' && delivery?.status === 'skipped')) {
     throw new ApiError(503, 'Unable to verify email delivery. Two-factor authentication was not enabled.');
@@ -443,8 +443,8 @@ async function resendMfaOtp(mfaChallengeToken) {
   const now = new Date();
   await deliverEmailOtpOrThrow({
     user,
-    subject: 'Direct SOS Sign-In Verification Code',
-    heading: 'Use this new one-time verification code to complete your Direct SOS sign-in:',
+    subject: 'Dot SOS Sign-In Verification Code',
+    heading: 'Use this new one-time verification code to complete your Dot SOS sign-in:',
     code: otp,
     note: 'This code expires in 10 minutes and can only be used once.',
   });
@@ -487,7 +487,7 @@ async function sendDisableMfaOtp(reqUser) {
   const now = new Date();
   await deliverEmailOtpOrThrow({
     user,
-    subject: 'Direct SOS Disable Two-Factor Authentication Code',
+    subject: 'Dot SOS Disable Two-Factor Authentication Code',
     heading: 'Use this one-time code to confirm disabling Two-Factor Authentication:',
     code: otp,
     note: 'If you did not request this change, secure your account immediately.',
@@ -685,9 +685,9 @@ async function disableMfa(reqUser, password, code) {
   if (user.email) {
     void emailProvider.send({
       to: user.email,
-      subject: 'Direct SOS Two-Factor Authentication Disabled',
-      text: 'Two-factor authentication has been disabled on your Direct SOS account. If you did not authorize this change, reset your password immediately.',
-      html: '<p>Two-factor authentication has been disabled on your Direct SOS account.</p><p>If you did not authorize this change, reset your password immediately.</p>',
+      subject: 'Dot SOS Two-Factor Authentication Disabled',
+      text: 'Two-factor authentication has been disabled on your Dot SOS account. If you did not authorize this change, reset your password immediately.',
+      html: '<p>Two-factor authentication has been disabled on your Dot SOS account.</p><p>If you did not authorize this change, reset your password immediately.</p>',
     }).catch(() => {});
   }
 
@@ -709,10 +709,17 @@ async function logout(user, deviceId) {
   return { loggedOut: true };
 }
 
-const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 
 function hashResetToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken || '').trim()).digest('hex');
+}
+
+function hashResetOtp(email, otp) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanOtp = String(otp || '').replace(/\s+/g, '');
+  return hashResetToken(`${cleanEmail}:${cleanOtp}`);
 }
 
 async function requestPasswordReset(emailInput) {
@@ -729,31 +736,25 @@ async function requestPasswordReset(emailInput) {
     { $set: { usedAt: new Date() } }
   );
 
-  const rawToken = crypto.randomBytes(32).toString('base64url');
-  const tokenHash = hashResetToken(rawToken);
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const tokenHash = hashResetOtp(email, otp);
   const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
 
   await PasswordResetToken.create({
     userId: user._id,
+    email,
     tokenHash,
+    attempts: 0,
     expiresAt,
   });
 
-  const baseUrl = String(env.appLinks?.webPortalUrl || env.appLinks?.universalBaseUrl || 'https://snowy-mediumslateblue-tiger-34.hostingersite.com').replace(/\/$/, '');
-  const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
-  const deepLinkUrl = `directsos://reset-password?token=${encodeURIComponent(rawToken)}`;
-
-  const { subject, body, html } = passwordResetTemplate({
-    fullName: user.fullName,
-    username: user.username,
-    resetUrl,
-    deepLinkUrl,
-    expiresAt,
-  });
+  const subject = 'Dot SOS Password Reset OTP';
+  const body = `Hello ${user.fullName || user.username || 'User'},\n\nYour Dot SOS password reset verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, please ignore this email.`;
+  const html = `<p>Hello ${user.fullName || user.username || 'User'},</p><p>Your Dot SOS password reset verification code is:</p><h2 style="letter-spacing:4px;">${otp}</h2><p>This code expires in 10 minutes. If you did not request a password reset, please ignore this email.</p>`;
 
   await emailService.sendTrackedEmail({
     organizationId: user.organizationId || null,
-    category: EMAIL_CATEGORIES.SYSTEM,
+    category: EMAIL_CATEGORIES.TRANSACTIONAL,
     recipientEmail: user.email,
     subject,
     body,
@@ -774,12 +775,53 @@ async function requestPasswordReset(emailInput) {
   return { requested: true };
 }
 
-async function resetPassword(rawToken, newPassword) {
-  const tokenHash = hashResetToken(rawToken);
+async function verifyPasswordResetOtp(emailInput, otpInput) {
+  const email = String(emailInput || '').trim().toLowerCase();
+  const cleanOtp = String(otpInput || '').replace(/\s+/g, '');
+  const activeRecord = await PasswordResetToken.findOne({
+    email,
+    usedAt: null,
+    expiresAt: { $gt: new Date() },
+  })
+    .select('+tokenHash')
+    .sort({ createdAt: -1 });
+
+  if (!activeRecord) {
+    throw ApiError.badRequest('This OTP is invalid or has expired');
+  }
+  if ((activeRecord.attempts || 0) >= PASSWORD_RESET_MAX_ATTEMPTS) {
+    await PasswordResetToken.updateOne({ _id: activeRecord._id }, { $set: { usedAt: new Date() } });
+    throw new ApiError(429, 'Too many invalid OTP attempts. Please request a new code.');
+  }
+
+  const expectedHash = hashResetOtp(email, cleanOtp);
+  if (activeRecord.tokenHash !== expectedHash) {
+    const nextAttempts = (activeRecord.attempts || 0) + 1;
+    await PasswordResetToken.updateOne(
+      { _id: activeRecord._id },
+      {
+        $inc: { attempts: 1 },
+        ...(nextAttempts >= PASSWORD_RESET_MAX_ATTEMPTS ? { $set: { usedAt: new Date() } } : {}),
+      }
+    );
+    throw ApiError.badRequest('This OTP is invalid or has expired');
+  }
+
+  await PasswordResetToken.updateOne({ _id: activeRecord._id }, { $set: { verifiedAt: new Date() } });
+  return { verified: true };
+}
+
+async function resetPassword({ email: emailInput, otp: otpInput, newPassword }) {
+  const email = String(emailInput || '').trim().toLowerCase();
+  const cleanOtp = String(otpInput || '').replace(/\s+/g, '');
+  const tokenHash = hashResetOtp(email, cleanOtp);
+
   const record = await PasswordResetToken.findOneAndUpdate(
     {
+      email,
       tokenHash,
       usedAt: null,
+      attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
       expiresAt: { $gt: new Date() },
     },
     { $set: { usedAt: new Date() } },
@@ -787,7 +829,7 @@ async function resetPassword(rawToken, newPassword) {
   );
 
   if (!record) {
-    throw ApiError.badRequest('This password reset token is invalid or has expired');
+    throw ApiError.badRequest('This OTP is invalid or has expired');
   }
 
   const user = await User.findById(record.userId);
@@ -816,6 +858,7 @@ module.exports = {
   login,
   logout,
   requestPasswordReset,
+  verifyPasswordResetOtp,
   resetPassword,
   enrollMfa,
   enableEmailMfa,

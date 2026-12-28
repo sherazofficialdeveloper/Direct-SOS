@@ -23,7 +23,7 @@ const exportReport = asyncHandler(async (req, res) => {
   if (format === 'pdf') {
     const buffer = reportService.buildPdfBuffer(report);
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="directsos-${category}-report.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="dotsos-${category}-report.pdf"`);
     res.status(httpStatus.OK).send(buffer);
     return;
   }
@@ -39,7 +39,7 @@ const exportReport = asyncHandler(async (req, res) => {
       },
     ]);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="directsos-${category}-report.xlsx"`);
+    res.setHeader('Content-Disposition', `attachment; filename="dotsos-${category}-report.xlsx"`);
     res.status(httpStatus.OK).send(buffer);
     return;
   }
@@ -47,8 +47,8 @@ const exportReport = asyncHandler(async (req, res) => {
   const buffer = reportService.buildCsvBuffer(report);
   const ext = format === 'excel' || format === 'xlsx' ? 'csv' : 'csv';
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="directsos-${category}-report.${ext}"`);
-  res.setHeader('Content-Disposition', `attachment; filename="directsos-${category}-report.csv"`);
+  res.setHeader('Content-Disposition', `attachment; filename="dotsos-${category}-report.${ext}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="dotsos-${category}-report.csv"`);
   res.status(httpStatus.OK).send(buffer);
 });
 

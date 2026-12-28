@@ -42,7 +42,7 @@ function generateTotpSecret() {
   return base32Encode(crypto.randomBytes(20));
 }
 
-function buildOtpAuthUrl({ label, secret, issuer = 'Direct SOS' }) {
+function buildOtpAuthUrl({ label, secret, issuer = 'Dot SOS' }) {
   const encodedIssuer = encodeURIComponent(issuer);
   const encodedLabel = encodeURIComponent(label);
   return `otpauth://totp/${encodedIssuer}:${encodedLabel}?secret=${encodeURIComponent(secret)}&issuer=${encodedIssuer}&algorithm=SHA1&digits=6&period=30`;
