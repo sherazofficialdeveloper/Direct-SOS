@@ -217,3 +217,61 @@ describe('GET /api/collections/:id/users', () => {
     expect(res.body.data.users[0].username).toBe('membera');
   });
 });
+
+describe('GET /api/collections/my', () => {
+  test('allows ordinary user to fetch their assigned collection emergencyCallNumber and group members', async () => {
+    const collectionA = await Collection.create({
+      type: 'other',
+      name: 'Alpha Response',
+      emergencyCallNumber: '+61400111222',
+    });
+    const collectionB = await Collection.create({
+      type: 'other',
+      name: 'Beta Response',
+      emergencyCallNumber: '+61400999888',
+    });
+
+    const userA = new User({
+      username: 'alphauser1',
+      mobileNumber: '+61400555101',
+      role: ROLES.USER,
+      collectionId: collectionA._id,
+    });
+    await userA.setPassword('Passw0rd!');
+    await userA.save();
+
+    const leaderA = new User({
+      username: 'alphaleader1',
+      mobileNumber: '+61400555102',
+      role: ROLES.PEOPLE_LEADER,
+      collectionId: collectionA._id,
+    });
+    await leaderA.setPassword('Passw0rd!');
+    await leaderA.save();
+
+    const userB = new User({
+      username: 'betauser1',
+      mobileNumber: '+61400555999',
+      role: ROLES.USER,
+      collectionId: collectionB._id,
+    });
+    await userB.setPassword('Passw0rd!');
+    await userB.save();
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ identifier: 'alphauser1', password: 'Passw0rd!', role: ROLES.USER });
+
+    const res = await request(app)
+      .get('/api/collections/my')
+      .set('Authorization', `Bearer ${loginRes.body.data.token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.collections).toHaveLength(1);
+    expect(res.body.data.collections[0].emergencyCallNumber).toBe('+61400111222');
+    const memberPhones = res.body.data.members.map(m => m.mobileNumber);
+    expect(memberPhones).toContain('+61400555101');
+    expect(memberPhones).toContain('+61400555102');
+    expect(memberPhones).not.toContain('+61400555999');
+  });
+});

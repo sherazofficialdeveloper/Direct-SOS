@@ -169,4 +169,67 @@ async function updateCollection(id, updates) {
   return collection;
 }
 
-module.exports = { createCollection, listCollections, getCollectionById, updateCollection, deleteCollection, removeCollectionUser };
+/**
+ * Returns the authenticated user's assigned collections (groups) along with
+ * active members in those collections so User/People Leader clients can resolve
+ * group `emergencyCallNumber` and SMS recipient mobile numbers without needing
+ * admin-level `listCollections` permission.
+ */
+async function getMyCollections(reqUser) {
+  const userId = reqUser?.id || reqUser?._id;
+  if (!userId) {
+    throw ApiError.unauthorized('Authentication required');
+  }
+
+  const user = await User.findById(userId)
+    .select('collectionId groupMemberships organizationId role')
+    .lean();
+
+  if (!user) {
+    throw ApiError.notFound('User not found');
+  }
+
+  const idSet = new Set();
+  if (user.collectionId) idSet.add(String(user.collectionId));
+  for (const membership of user.groupMemberships || []) {
+    const cid = membership?.collectionId?._id || membership?.collectionId;
+    if (cid) idSet.add(String(cid));
+  }
+  if (reqUser.role === ROLES.PEOPLE_LEADER && Array.isArray(reqUser.assignedCollectionIds)) {
+    for (const cid of reqUser.assignedCollectionIds) {
+      if (cid) idSet.add(String(cid));
+    }
+  }
+
+  const collectionIds = Array.from(idSet);
+  if (collectionIds.length === 0) {
+    return { collections: [], members: [] };
+  }
+
+  const orgFilter = user.organizationId ? { organizationId: user.organizationId } : {};
+
+  const [collections, members] = await Promise.all([
+    Collection.find({
+      _id: { $in: collectionIds },
+      ...orgFilter,
+      isDeleted: { $ne: true },
+    })
+      .select('_id name type emergencyCallNumber organizationId isActive')
+      .lean(),
+    User.find({
+      ...orgFilter,
+      isDeleted: { $ne: true },
+      isActive: { $ne: false },
+      $or: [
+        { collectionId: { $in: collectionIds } },
+        { 'groupMemberships.collectionId': { $in: collectionIds } },
+      ],
+    })
+      .select('_id name username email mobileNumber role collectionId groupMemberships')
+      .lean(),
+  ]);
+
+  return { collections, members };
+}
+
+module.exports = { createCollection, listCollections, getCollectionById, getMyCollections, updateCollection, deleteCollection, removeCollectionUser };

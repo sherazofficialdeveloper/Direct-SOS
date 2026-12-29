@@ -18,6 +18,7 @@ const router = express.Router();
 router.use(authenticate);
 
 router.post('/', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), createCollectionValidation, validateRequest, collectionController.createCollection);
+router.get('/my', authorize(ROLES.USER, ROLES.PEOPLE_LEADER, ROLES.ADMIN), collectionController.getMyCollections);
 router.get('/', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionsValidation, validateRequest, collectionController.listCollections);
 router.get('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.getCollection);
 router.patch('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), updateCollectionValidation, validateRequest, collectionController.updateCollection);

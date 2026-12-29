@@ -139,6 +139,22 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
   let userOrgId = orgDoc?._id ? orgDoc._id.toString() : (user.organizationId ? user.organizationId.toString() : null);
 
   if (user.role === ROLES.ADMIN) {
+    const reqOrgId = organizationScope?.organizationId ? String(organizationScope.organizationId).trim() : null;
+    const reqOrgCode = organizationScope?.organizationCode ? String(organizationScope.organizationCode).trim().toUpperCase() : null;
+    if (reqOrgId || reqOrgCode) {
+      const requestedOrg = reqOrgId && mongoose.Types.ObjectId.isValid(reqOrgId)
+        ? await Organization.findById(reqOrgId).select('code isReservedAdmin').lean()
+        : reqOrgCode
+          ? await Organization.findOne({ code: reqOrgCode }).select('code isReservedAdmin').lean()
+          : null;
+      const isEnforix = Boolean(
+        requestedOrg && (requestedOrg.isReservedAdmin || String(requestedOrg.code || '').toUpperCase() === 'ENFORIX')
+      );
+      if (!isEnforix) {
+        throw ApiError.forbidden('Admin accounts can only sign in through the reserved Enforix organization.');
+      }
+    }
+
     const { ensureEnforixOrganization } = require('../organizations/organization.service');
     const enforix = await ensureEnforixOrganization();
     if (enforix && (!userOrgId || userOrgId !== String(enforix._id))) {

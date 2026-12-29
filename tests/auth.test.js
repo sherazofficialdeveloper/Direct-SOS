@@ -220,4 +220,54 @@ describe('GET /api/auth/me', () => {
 
     expect(res.status).toBe(401);
   });
+
+  test('rejects Admin login when an ordinary non-Enforix organization scope is supplied', async () => {
+    const Organization = require('../src/modules/organizations/organization.model');
+    const ordinaryOrg = await Organization.create({
+      name: 'Ordinary Org',
+      code: 'ORDINARY',
+      status: 'active',
+      isReservedAdmin: false,
+    });
+    const enforixOrg = await Organization.create({
+      name: 'Enforix',
+      code: 'ENFORIX',
+      status: 'active',
+      isReservedAdmin: true,
+    });
+
+    const admin = new User({
+      username: 'superadmin_enforix',
+      email: 'superadmin@enforix.test',
+      mobileNumber: '03009998877',
+      role: ROLES.ADMIN,
+      organizationId: enforixOrg._id,
+    });
+    await admin.setPassword('Passw0rd!');
+    await admin.save();
+
+    const rejectedRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        identifier: 'superadmin_enforix',
+        password: 'Passw0rd!',
+        role: ROLES.ADMIN,
+        organizationCode: ordinaryOrg.code,
+      });
+
+    expect(rejectedRes.status).toBe(403);
+    expect(rejectedRes.body.message).toMatch(/Enforix/i);
+
+    const acceptedRes = await request(app)
+      .post('/api/auth/login')
+      .send({
+        identifier: 'superadmin_enforix',
+        password: 'Passw0rd!',
+        role: ROLES.ADMIN,
+        organizationCode: 'ENFORIX',
+      });
+
+    expect(acceptedRes.status).toBe(200);
+    expect(acceptedRes.body.data.token).toBeTruthy();
+  });
 });

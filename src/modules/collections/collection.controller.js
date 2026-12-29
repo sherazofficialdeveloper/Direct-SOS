@@ -27,6 +27,15 @@ const listCollections = asyncHandler(async (req, res) => {
   });
 });
 
+const getMyCollections = asyncHandler(async (req, res) => {
+  const data = await collectionService.getMyCollections(req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'User collections retrieved',
+    data,
+  });
+});
+
 const getCollection = asyncHandler(async (req, res) => {
   const collection = await collectionService.getCollectionById(req.params.id, req.user);
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Collection retrieved', data: { collection } });
@@ -71,4 +80,4 @@ const removeCollectionUser = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createCollection, listCollections, getCollection, updateCollection, deleteCollection, listCollectionUsers, removeCollectionUser };
+module.exports = { createCollection, listCollections, getMyCollections, getCollection, updateCollection, deleteCollection, listCollectionUsers, removeCollectionUser };
