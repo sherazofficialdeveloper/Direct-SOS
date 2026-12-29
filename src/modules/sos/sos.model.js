@@ -102,6 +102,11 @@ const sosSchema = new Schema(
       ref: 'Organization',
       default: null,
     },
+    welfareCycleId: {
+      type: Schema.Types.ObjectId,
+      ref: 'WelfareCheckCycle',
+      default: null,
+    },
     status: {
       type: String,
       enum: Object.values(SOS_STATUS),
@@ -228,6 +233,10 @@ sosSchema.index({ userId: 1, createdAt: -1 });
 sosSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
 sosSchema.index({ organizationId: 1, incidentType: 1, createdAt: -1 });
 sosSchema.index({ collectionId: 1 });
+sosSchema.index(
+  { welfareCycleId: 1 },
+  { unique: true, partialFilterExpression: { welfareCycleId: { $type: 'objectId' } } }
+);
 sosSchema.index({ status: 1 });
 sosSchema.index({ incidentType: 1, createdAt: -1 });
 sosSchema.index({ createdAt: -1 });

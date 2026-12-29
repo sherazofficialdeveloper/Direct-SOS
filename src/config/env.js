@@ -23,9 +23,6 @@ if (process.env.NODE_ENV === 'production') {
   if (!process.env.CLIENT_ORIGIN || process.env.CLIENT_ORIGIN === '*') {
     problems.push('CLIENT_ORIGIN must be a specific origin, not "*"');
   }
-  if (!process.env.CREDENTIAL_ENCRYPTION_KEY && !process.env.JWT_SECRET) {
-    problems.push('CREDENTIAL_ENCRYPTION_KEY or JWT_SECRET is required');
-  }
   if ((process.env.JWT_SECRET || '').length < 32) {
     problems.push('JWT_SECRET must be at least 32 characters');
   }
@@ -58,7 +55,6 @@ const env = {
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
 
-  credentialEncryptionKey: process.env.CREDENTIAL_ENCRYPTION_KEY || process.env.JWT_SECRET,
 
   bcryptSaltRounds: parseInt(process.env.BCRYPT_SALT_ROUNDS, 10) || 10,
 
@@ -89,6 +85,13 @@ const env = {
     privateKey: process.env.FIREBASE_PRIVATE_KEY
       ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n')
       : undefined,
+  },
+
+  sms: {
+    provider: process.env.SMS_PROVIDER || '',
+    accountSid: process.env.TWILIO_ACCOUNT_SID || '',
+    authToken: process.env.TWILIO_AUTH_TOKEN || '',
+    fromNumber: process.env.TWILIO_FROM_NUMBER || '',
   },
 
   email: (() => {

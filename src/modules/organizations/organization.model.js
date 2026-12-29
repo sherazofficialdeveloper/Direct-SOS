@@ -52,7 +52,7 @@ const organizationSchema = new Schema(
     timezone: {
       type: String,
       trim: true,
-      default: 'Australia/Melbourne',
+      default: undefined,
     },
     features: {
       videoCalling: {

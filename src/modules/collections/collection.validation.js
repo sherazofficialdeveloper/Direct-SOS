@@ -1,11 +1,32 @@
 const { body, param, query } = require('express-validator');
 const { COLLECTION_TYPES } = require('../../constants/sosConstants');
 const paginationValidation = require('../../utils/paginationValidation');
+const { parseTime } = require('../welfare/schedule.util');
 
 const ALLOWED_TYPES = Object.values(COLLECTION_TYPES);
 const PHONE_REGEX = /^\+?[0-9\s()-]+$/;
+const WELFARE_TYPES = ['overnight', 'weekend', 'before8'];
+
+const welfareScheduleValidation = [
+  body('welfareSchedule').optional({nullable: true}).isObject().withMessage('welfareSchedule must be an object'),
+  body('welfareSchedule.enabled').optional().isBoolean(),
+  body('welfareSchedule.type').optional({nullable: true}).isIn(WELFARE_TYPES),
+  body('welfareSchedule.reminderTime').optional({checkFalsy: true}).custom(value => parseTime(value) !== null),
+  body('welfareSchedule.intervalMinutes').optional({nullable: true}).isInt({min: 1}),
+  body('welfareSchedule.workingHours.start').optional({checkFalsy: true}).custom(value => parseTime(value) !== null),
+  body('welfareSchedule.workingHours.end').optional({checkFalsy: true}).custom(value => parseTime(value) !== null),
+  body('welfareSchedule.memberIds').optional().isArray(),
+  body('welfareSchedule.memberIds.*').optional().isMongoId(),
+  body('welfareSchedule.leaderIds').optional().isArray(),
+  body('welfareSchedule.leaderIds.*').optional().isMongoId(),
+  body('welfareSchedule.memberSchedules').optional().isArray(),
+  body('welfareSchedule.memberSchedules.*.userId').optional().isMongoId(),
+  body('welfareSchedule.memberSchedules.*.start').optional({checkFalsy: true}).custom(value => parseTime(value) !== null),
+  body('welfareSchedule.memberSchedules.*.end').optional({checkFalsy: true}).custom(value => parseTime(value) !== null),
+];
 
 const createCollectionValidation = [
+  ...welfareScheduleValidation,
   body('type')
     .trim()
     .notEmpty()
@@ -31,6 +52,7 @@ const createCollectionValidation = [
 const collectionIdParamValidation = [param('id').isMongoId().withMessage('Invalid collection id')];
 
 const updateCollectionValidation = [
+  ...welfareScheduleValidation,
   ...collectionIdParamValidation,
   body('type')
     .optional()

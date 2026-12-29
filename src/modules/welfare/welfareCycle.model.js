@@ -22,6 +22,8 @@ const welfareCycleSchema = new Schema(
     collectionId: { type: Schema.Types.ObjectId, ref: 'Collection', required: true },
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', default: null },
     cycleKey: { type: String, required: true, unique: true, trim: true },
+    scheduleWindowKey: { type: String, default: null, trim: true },
+    scheduleIntervalIndex: { type: Number, default: null, min: 0 },
     scheduledFor: { type: Date, default: Date.now, required: true },
     responseStatus: {
       type: String,
@@ -44,6 +46,12 @@ const welfareCycleSchema = new Schema(
     secondReminderSentAt: { type: Date, default: null },
     escalatedSosId: { type: Schema.Types.ObjectId, ref: 'Sos', default: null },
     escalatedAt: { type: Date, default: null },
+    escalationRecipientStatus: {
+      type: String,
+      enum: ['not_attempted', 'sent', 'no_eligible_leader'],
+      default: 'not_attempted',
+    },
+    reviewRequired: { type: Boolean, default: false },
     escalationHistory: {
       type: [
         {
@@ -80,6 +88,7 @@ const welfareCycleSchema = new Schema(
 welfareCycleSchema.index({ collectionId: 1, createdAt: -1 });
 welfareCycleSchema.index({ organizationId: 1, scheduledFor: -1 });
 welfareCycleSchema.index({ userId: 1, createdAt: -1 });
+welfareCycleSchema.index({ collectionId: 1, userId: 1, scheduleWindowKey: 1, scheduleIntervalIndex: -1 });
 
 const WelfareCheckCycle = mongoose.model('WelfareCheckCycle', welfareCycleSchema);
 

@@ -10,19 +10,7 @@ const logger = require('../../config/logger');
 let wss = null;
 const recentEventIds = new Set();
 const MAX_RECENT_EVENT_IDS = 500;
-
-function extractToken(req) {
-  const header = req.headers?.authorization || '';
-  const [scheme, bearerToken] = header.split(' ');
-  if (scheme === 'Bearer' && bearerToken) return bearerToken;
-
-  try {
-    const parsed = new URL(req.url, 'http://localhost');
-    return parsed.searchParams.get('token');
-  } catch (_err) {
-    return null;
-  }
-}
+const AUTH_TIMEOUT_MS = 10000;
 
 function getCollectionIds(user) {
   const ids = new Set();
@@ -36,46 +24,95 @@ function getCollectionIds(user) {
 
 function attachWebSocketServer(httpServer) {
   if (wss || !httpServer || typeof httpServer.on !== 'function') return wss;
-  wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 4096 });
 
-  wss.on('connection', async (ws, req) => {
+  wss.on('connection', (ws, req) => {
+    let requestUrl;
     try {
-      const token = extractToken(req);
-      if (!token) {
-        ws.close(4001, 'Authentication token missing');
-        return;
-      }
+      requestUrl = new URL(req.url, 'http://localhost');
+    } catch (_err) {
+      ws.close(4001, 'Invalid WebSocket request');
+      return;
+    }
+    if (requestUrl.searchParams.has('token')) {
+      ws.close(4001, 'Query-string authentication is not supported');
+      return;
+    }
 
-      const payload = verifyToken(token);
-      const user = await User.findById(payload.sub).select('role status organizationId collectionId groupMemberships deletedAt');
-      if (!user || user.deletedAt || user.status !== USER_STATUS.ACTIVE) {
-        ws.close(4003, 'Unauthorized');
-        return;
-      }
+    const authTimeout = setTimeout(() => {
+      ws.close(4001, 'Authentication timed out');
+    }, AUTH_TIMEOUT_MS);
+    authTimeout.unref?.();
+    ws.once('close', () => clearTimeout(authTimeout));
 
-      if (payload.deviceId) {
-        const device = await Device.findOne({ deviceId: payload.deviceId }).select('status');
-        if (device && device.status === Device.DEVICE_STATUS.BLOCKED) {
-          ws.close(4003, 'Device blocked');
+    ws.once('message', async (rawMessage) => {
+      clearTimeout(authTimeout);
+      let token;
+      try {
+        const message = JSON.parse(rawMessage.toString());
+        if (message?.type !== 'authenticate' || typeof message.token !== 'string' || !message.token) {
+          ws.close(4001, 'Authentication token missing');
           return;
         }
+        token = message.token;
+      } catch (_err) {
+        ws.close(4001, 'Invalid authentication message');
+        return;
       }
 
-      ws.clientContext = {
-        userId: String(user._id),
-        role: user.role,
-        organizationId: user.organizationId ? String(user.organizationId) : null,
-        collectionIds: getCollectionIds(user),
-      };
+      try {
+        const payload = verifyToken(token);
+        const user = await User.findById(payload.sub)
+          .select('role status organizationId collectionId groupMemberships deletedAt tokenVersion');
+        if (!user || user.deletedAt || user.status !== USER_STATUS.ACTIVE) {
+          ws.close(4003, 'Unauthorized');
+          return;
+        }
 
-      ws.send(JSON.stringify({
-        eventType: 'connected',
-        timestamp: new Date().toISOString(),
-        data: { userId: ws.clientContext.userId, role: ws.clientContext.role },
-      }));
-    } catch (_err) {
-      ws.close(4001, 'Invalid or expired token');
-    }
+        const tokenVersion = typeof payload.tokenVersion === 'number' ? payload.tokenVersion : 0;
+        const userTokenVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+        if (tokenVersion !== userTokenVersion) {
+          ws.close(4003, 'Session revoked');
+          return;
+        }
+
+        if (payload.deviceId) {
+          const device = await Device.findOne({ deviceId: payload.deviceId })
+            .select('status sessionRevokedBefore');
+          if (device && device.status === Device.DEVICE_STATUS.BLOCKED) {
+            ws.close(4003, 'Device blocked');
+            return;
+          }
+          const issuedAtMs = typeof payload.deviceIssuedAtMs === 'number'
+            ? payload.deviceIssuedAtMs
+            : (typeof payload.iat === 'number' ? payload.iat * 1000 : null);
+          if (
+            device?.sessionRevokedBefore &&
+            issuedAtMs !== null &&
+            issuedAtMs < device.sessionRevokedBefore.getTime()
+          ) {
+            ws.close(4003, 'Device session revoked');
+            return;
+          }
+        }
+
+        ws.clientContext = {
+          userId: String(user._id),
+          deviceId: payload.deviceId ? String(payload.deviceId) : null,
+          role: user.role,
+          organizationId: user.organizationId ? String(user.organizationId) : null,
+          collectionIds: getCollectionIds(user),
+        };
+
+        ws.send(JSON.stringify({
+          eventType: 'connected',
+          timestamp: new Date().toISOString(),
+          data: { userId: ws.clientContext.userId, role: ws.clientContext.role },
+        }));
+      } catch (_err) {
+        ws.close(4001, 'Invalid or expired token');
+      }
+    });
   });
 
   return wss;
@@ -158,6 +195,23 @@ function disconnectUserClients(userId, reason = 'Account deactivated') {
   return closedCount;
 }
 
+function disconnectDeviceClients(deviceId, reason = 'Device session revoked') {
+  if (!wss || !deviceId) return 0;
+  const targetDeviceId = String(deviceId);
+  let closedCount = 0;
+  for (const client of wss.clients) {
+    if (client.clientContext?.deviceId === targetDeviceId) {
+      try {
+        client.close(4003, reason);
+        closedCount += 1;
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  return closedCount;
+}
+
 function closeWebSocketServer() {
   if (!wss) return;
   for (const client of wss.clients) {
@@ -180,6 +234,7 @@ module.exports = {
   broadcastEvent,
   disconnectOrganizationClients,
   disconnectUserClients,
+  disconnectDeviceClients,
   closeWebSocketServer,
 };
 

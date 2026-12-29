@@ -2,6 +2,7 @@ const CheckIn = require('./checkIn.model');
 const { CHECKIN_STATUS } = require('./checkIn.model');
 const User = require('../users/user.model');
 const Notification = require('../notifications/notification.model');
+const pushProvider = require('../../services/push/push.provider');
 const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
@@ -49,8 +50,36 @@ function formatDuration(minutes) {
   return `${h}h ${m}m`;
 }
 
+async function findAuthorizedGroupLeaders(organizationId, collectionIds, excludingUserId) {
+  const normalizedIds = Array.from(new Set((collectionIds || []).map(String).filter(Boolean)));
+  if (!organizationId || normalizedIds.length === 0) return [];
+  return User.find({
+    organizationId,
+    deletedAt: null,
+    status: 'active',
+    _id: { $ne: excludingUserId },
+    $and: [
+      {
+        $or: [
+          { role: ROLES.PEOPLE_LEADER },
+          { 'groupMemberships.role': { $in: ['boss', 'people leader'] } },
+        ],
+      },
+      {
+        $or: [
+          { collectionId: { $in: normalizedIds } },
+          { 'groupMemberships.collectionId': { $in: normalizedIds } },
+        ],
+      },
+    ],
+  }).select('_id pushTokens').lean();
+}
+
 async function checkIn(reqUser, body = {}) {
-  const user = await User.findById(reqUser.id).select('collectionId organizationId groupMemberships');
+  if (reqUser.role !== ROLES.USER) {
+    throw ApiError.forbidden('Only User accounts can perform direct Check-In');
+  }
+  const user = await User.findById(reqUser.id).select('username collectionId organizationId groupMemberships');
   if (!user) throw ApiError.unauthorized('User no longer exists');
 
   if (body.idempotencyKey) {
@@ -67,20 +96,72 @@ async function checkIn(reqUser, body = {}) {
     user.collectionId ||
     (user.groupMemberships?.length ? (user.groupMemberships[0].collectionId?._id || user.groupMemberships[0].collectionId) : null);
 
-  const created = await CheckIn.create({
-    userId: user._id,
-    collectionId: primaryCollectionId,
-    organizationId: user.organizationId || null,
-    status: CHECKIN_STATUS.CHECKED_IN,
-    checkInAt: new Date(),
-    checkInLocation: normalizeCheckInLocation(body.location),
-    idempotencyKey: body.idempotencyKey || undefined,
-  });
+  const now = new Date();
+  let effectiveCheckInAt = now;
+  if (body.checkInAt) {
+    const parsed = new Date(body.checkInAt);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getTime() <= now.getTime() + 60_000) {
+      effectiveCheckInAt = parsed;
+    }
+  }
+
+  let created;
+  try {
+    created = await CheckIn.create({
+      userId: user._id,
+      collectionId: primaryCollectionId,
+      organizationId: user.organizationId || null,
+      status: CHECKIN_STATUS.CHECKED_IN,
+      checkInAt: effectiveCheckInAt,
+      checkInLocation: normalizeCheckInLocation(body.location),
+      idempotencyKey: body.idempotencyKey || undefined,
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    if (body.idempotencyKey) {
+      const existingByKey = await CheckIn.findOne({ userId: user._id, idempotencyKey: body.idempotencyKey });
+      if (existingByKey) return { checkIn: existingByKey, alreadyExisted: true };
+    }
+    throw ApiError.conflict('You already have an active Check-In session. Please Check Out first.');
+  }
+
+  if (created.organizationId) {
+    const leaders = await findAuthorizedGroupLeaders(
+      created.organizationId,
+      primaryCollectionId ? [primaryCollectionId] : [],
+      user._id,
+    ).catch(() => []);
+    if (leaders.length) {
+      const title = 'Member Checked In';
+      const bodyText = `${user.username || 'Member'} checked in at ${created.checkInLocation.address || 'their recorded location'}.`;
+      await Notification.insertMany(
+        leaders.map((leader) => ({
+          recipientUserId: leader._id,
+          organizationId: created.organizationId,
+          category: 'check_in',
+          title,
+          body: bodyText,
+          deliveryStatus: 'pending',
+          metadata: { checkInId: String(created._id), event: 'check_in' },
+        })),
+        { ordered: false },
+      ).catch(() => {});
+      const tokens = leaders.flatMap((leader) => (leader.pushTokens || []).map((item) => item.token).filter(Boolean));
+      if (tokens.length) {
+        await Promise.allSettled(tokens.map((token) =>
+          pushProvider.sendToToken({token, title, body: bodyText, data: {category: 'check_in', checkInId: String(created._id)}}),
+        ));
+      }
+    }
+  }
 
   return { checkIn: created, alreadyExisted: false };
 }
 
 async function checkOut(reqUser, body = {}) {
+  if (reqUser.role !== ROLES.USER) {
+    throw ApiError.forbidden('Only User accounts can perform direct Check-Out');
+  }
   if (body.idempotencyKey) {
     const existingByKey = await CheckIn.findOne({ userId: reqUser.id, checkOutIdempotencyKey: body.idempotencyKey });
     if (existingByKey) return existingByKey;
@@ -101,50 +182,123 @@ async function checkOut(reqUser, body = {}) {
   }
   const durationMinutes = Math.max(0, Math.round((effectiveCheckOutAt.getTime() - active.checkInAt.getTime()) / 60000));
 
-  active.status = CHECKIN_STATUS.CHECKED_OUT;
-  active.checkOutAt = effectiveCheckOutAt;
-  active.durationMinutes = durationMinutes;
-  active.durationLabel = formatDuration(durationMinutes);
-  active.checkOutLocation = normalizeCheckInLocation(body.location);
-  if (body.idempotencyKey) {
-    active.checkOutIdempotencyKey = body.idempotencyKey;
+  let checkedOut;
+  try {
+    checkedOut = await CheckIn.findOneAndUpdate(
+      { _id: active._id, userId: reqUser.id, status: CHECKIN_STATUS.CHECKED_IN },
+      {
+        $set: {
+          status: CHECKIN_STATUS.CHECKED_OUT,
+          checkOutAt: effectiveCheckOutAt,
+          durationMinutes,
+          durationLabel: formatDuration(durationMinutes),
+          checkOutLocation: normalizeCheckInLocation(body.location),
+          ...(body.idempotencyKey ? { checkOutIdempotencyKey: body.idempotencyKey } : {}),
+        },
+      },
+      { returnDocument: 'after', runValidators: true }
+    );
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    if (body.idempotencyKey) {
+      const existingByKey = await CheckIn.findOne({ userId: reqUser.id, checkOutIdempotencyKey: body.idempotencyKey });
+      if (existingByKey) return existingByKey;
+    }
+    throw ApiError.conflict('This Check-In session was already checked out.');
   }
-  await active.save();
-
+  if (!checkedOut) {
+    if (body.idempotencyKey) {
+      const existingByKey = await CheckIn.findOne({ userId: reqUser.id, checkOutIdempotencyKey: body.idempotencyKey });
+      if (existingByKey) return existingByKey;
+    }
+    throw ApiError.conflict('This Check-In session was already checked out.');
+  }
   // Notify authorized People Leaders in the organization/group (non-blocking)
-  if (active.organizationId) {
-    const leaders = await User.find({
-      organizationId: active.organizationId,
-      deletedAt: null,
-      status: 'active',
-      _id: { $ne: reqUser.id },
-      $or: [
-        { role: ROLES.PEOPLE_LEADER },
-        ...(active.collectionId
-          ? [{ groupMemberships: { $elemMatch: { collectionId: active.collectionId, role: { $in: ['boss', 'people leader'] } } } }]
-          : []),
-      ],
-    })
-      .select('_id')
-      .lean()
-      .catch(() => []);
+  if (checkedOut.organizationId) {
+    const leaders = await findAuthorizedGroupLeaders(
+      checkedOut.organizationId,
+      checkedOut.collectionId ? [checkedOut.collectionId] : [],
+      reqUser.id,
+    ).catch(() => []);
     if (leaders.length > 0) {
       await Notification.insertMany(
         leaders.map((l) => ({
           recipientUserId: l._id,
-          organizationId: active.organizationId,
+          organizationId: checkedOut.organizationId,
           category: 'check_in',
           title: 'Member Checked Out',
-          body: `${reqUser.username || 'Member'} checked out (${active.durationLabel}).`,
+          body: `${reqUser.username || 'Member'} checked out (${checkedOut.durationLabel}).`,
           deliveryStatus: 'pending',
-          metadata: { checkInId: String(active._id), durationMinutes },
+          metadata: { checkInId: String(checkedOut._id), durationMinutes },
         })),
         { ordered: false }
       ).catch(() => {});
     }
   }
 
-  return active;
+  return checkedOut;
+}
+
+async function alertTeam(reqUser, body = {}) {
+  if (reqUser.role !== ROLES.USER) {
+    throw ApiError.forbidden('Only User accounts can send a team alert');
+  }
+  const user = await User.findById(reqUser.id).select('username collectionId organizationId groupMemberships pushTokens');
+  if (!user) throw ApiError.unauthorized('User no longer exists');
+  if (!user.organizationId) throw ApiError.forbidden('Your organization could not be resolved');
+
+  const collectionIds = new Set();
+  if (user.collectionId) collectionIds.add(String(user.collectionId._id || user.collectionId));
+  for (const membership of user.groupMemberships || []) {
+    const collectionId = membership?.collectionId?._id || membership?.collectionId;
+    if (collectionId) collectionIds.add(String(collectionId));
+  }
+  if (!collectionIds.size) throw ApiError.forbidden('Your group could not be resolved');
+
+  const leaders = await findAuthorizedGroupLeaders(
+    user.organizationId,
+    Array.from(collectionIds),
+    user._id,
+  );
+
+  const location = normalizeCheckInLocation(body.location);
+  const title = 'Team Alert';
+  const bodyText = `${user.username || 'Member'} requested a team alert${location.address ? ` at ${location.address}` : ''}.`;
+  const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+  if (!idempotencyKey) throw ApiError.badRequest('An idempotency key is required');
+
+  const existing = await Notification.findOne({
+    recipientUserId: { $in: leaders.map((leader) => leader._id) },
+    'metadata.idempotencyKey': idempotencyKey,
+  }).lean();
+  if (existing) {
+    return { recipientCount: leaders.length, alreadyExisted: true };
+  }
+
+  if (leaders.length) {
+    await Notification.insertMany(
+      leaders.map((leader) => ({
+        recipientUserId: leader._id,
+        organizationId: user.organizationId,
+        category: 'check_in',
+        title,
+        body: bodyText,
+        deliveryStatus: 'pending',
+        metadata: {
+          event: 'team_alert',
+          idempotencyKey,
+          location,
+        },
+      })),
+      { ordered: false },
+    );
+    const tokens = leaders.flatMap((leader) => (leader.pushTokens || []).map((item) => item.token).filter(Boolean));
+    await Promise.allSettled(tokens.map((token) =>
+      pushProvider.sendToToken({ token, title, body: bodyText, data: { category: 'team_alert', idempotencyKey } }),
+    ));
+  }
+
+  return { recipientCount: leaders.length, alreadyExisted: false };
 }
 
 function getLeaderCollectionIds(reqUser) {
@@ -226,6 +380,7 @@ async function getCheckInById(id, reqUser) {
 module.exports = {
   checkIn,
   checkOut,
+  alertTeam,
   listCheckIns,
   getCheckInById,
 };

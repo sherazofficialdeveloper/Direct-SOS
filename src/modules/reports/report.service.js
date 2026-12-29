@@ -10,6 +10,7 @@ const { ROLES } = require('../../constants/roles');
 const { SOS_TYPES } = require('../../constants/sosConstants');
 const { resolveTenantScope, buildOrganizationFilter } = require('../../utils/tenantScope');
 const { parseDateInput, getStartOfDay, getEndOfDay, formatDateOnly } = require('../sos/reportDate.util');
+const { sanitizeExcelCell } = require('../excel/excel.util');
 
 const REPORT_CATEGORIES = Object.freeze([
   'dashboard',
@@ -214,6 +215,7 @@ async function generateReport(query = {}, reqUser) {
     };
   } else if (category === 'users' || category === 'people_leaders') {
     const filter = { deletedAt: null };
+    Object.assign(filter, orgFilter);
     if (category === 'people_leaders') {
       filter.role = ROLES.PEOPLE_LEADER;
     }
@@ -246,7 +248,7 @@ async function generateReport(query = {}, reqUser) {
       active: records.filter((r) => r.status === 'active').length,
     };
   } else if (category === 'groups') {
-    const filter = {};
+    const filter = {...orgFilter};
     Object.assign(filter, buildCreatedAtRange(dateFilter, 'createdAt') || {});
     if (isLeader) {
       filter._id = { $in: permittedCollectionIds };
@@ -291,7 +293,7 @@ async function generateReport(query = {}, reqUser) {
       acknowledgedCount: records.filter((r) => Boolean(r.acknowledgedAt)).length,
     };
   } else if (category === 'devices') {
-    const filter = {};
+    const filter = {...orgFilter};
     Object.assign(filter, buildCreatedAtRange(dateFilter, 'lastLoginAt') || {});
     if (query.status && query.status !== 'all') filter.status = query.status;
     if (selectedIds) filter._id = { $in: selectedIds };
@@ -465,7 +467,9 @@ async function generateReport(query = {}, reqUser) {
 
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
-  const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const rawValue = typeof value === 'object' ? JSON.stringify(value) : value;
+  const safeValue = typeof rawValue === 'string' ? sanitizeExcelCell(rawValue) : rawValue;
+  const str = String(safeValue);
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

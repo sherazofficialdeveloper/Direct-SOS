@@ -81,14 +81,14 @@ describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () =
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Org Alpha', code: 'ORGA' })
+        .send({ name: 'Org Alpha', code: 'ORGA', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     orgB = (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Org Beta', code: 'ORGB' })
+        .send({ name: 'Org Beta', code: 'ORGB', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     groupA = await Collection.create({

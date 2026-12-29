@@ -129,36 +129,9 @@ const uploadMedia = asyncHandler(async (req, res) => {
  * GET /api/sos/:id/media/:component/file
  * Streams the stored media file back to an authorized caller (owner or
  * admin) — the same authorization used for the rest of the SOS.
- * 
- * ================= FIX: Added query param token support =================
  */
 const getMediaFile = asyncHandler(async (req, res) => {
-  // ================= FIX: Use authenticated user from middleware =================
-  // authenticate middleware already adds req.user
-  // If for some reason req.user is not available, try query param token
-  let user = req.user;
-  
-  // ================= FIX: If no user, try query param token =================
-  if (!user && req.query.token) {
-    try {
-      const { verifyToken } = require('../../utils/jwt');
-      const User = require('../users/user.model');
-      const payload = verifyToken(req.query.token);
-      const dbUser = await User.findById(payload.sub);
-      if (dbUser && dbUser.status === 'active') {
-        user = {
-          id: dbUser._id.toString(),
-          _id: dbUser._id.toString(),
-          username: dbUser.username,
-          role: dbUser.role,
-        };
-      }
-    } catch (err) {
-      // Token invalid - will throw below
-    }
-  }
-  
-  // If still no user, throw unauthorized
+  const user = req.user;
   if (!user) {
     throw ApiError.unauthorized('Authentication required');
   }

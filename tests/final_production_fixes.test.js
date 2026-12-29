@@ -9,7 +9,9 @@ const PasswordResetToken = require('../src/modules/auth/passwordResetToken.model
 const { generateToken } = require('../src/utils/jwt');
 const { ROLES } = require('../src/constants/roles');
 const { readXlsxRows } = require('../src/modules/excel/excel.util');
+const authService = require('../src/modules/auth/auth.service');
 const ExcelJS = require('exceljs');
+const crypto = require('crypto');
 
 let adminUser;
 let adminToken;
@@ -204,6 +206,86 @@ describe('Final Production Readiness Fixes', () => {
       .expect(200);
 
     expect(await EmailLog.findById(log2._id)).toBeNull();
+  });
+
+  test('password reset OTP attempts are capped atomically', async () => {
+    const user = new User({
+      username: 'otp.limit',
+      mobileNumber: '+61400444002',
+      email: 'otp.limit@testorg.example',
+      role: ROLES.USER,
+      organizationId: org._id,
+      status: 'active',
+    });
+    await user.setPassword('OldPass123!');
+    await user.save();
+    const rawOtp = '123456';
+    await PasswordResetToken.create({
+      userId: user._id,
+      email: user.email,
+      tokenHash: crypto.createHash('sha256').update(`${user.email}:${rawOtp}`).digest('hex'),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const res = await request(app)
+        .post('/api/auth/reset-password')
+        .send({
+          email: user.email,
+          otp: '000000',
+          password: 'NewPass123!',
+          confirmPassword: 'NewPass123!',
+        });
+      expect([400, 429]).toContain(res.status);
+    }
+    const tokenDoc = await PasswordResetToken.findOne({userId: user._id});
+    expect(tokenDoc.attempts).toBeGreaterThanOrEqual(5);
+    expect(tokenDoc.usedAt).toBeTruthy();
+  });
+
+  test('concurrent password reset OTP failures cannot exceed the attempt limit', async () => {
+    const user = new User({
+      username: 'otp.race',
+      mobileNumber: '+61400444003',
+      email: 'otp.race@testorg.example',
+      role: ROLES.USER,
+      organizationId: org._id,
+      status: 'active',
+    });
+    await user.setPassword('OldPass123!');
+    await user.save();
+    await PasswordResetToken.create({
+      userId: user._id,
+      email: user.email,
+      tokenHash: crypto.createHash('sha256').update(`${user.email}:123456`).digest('hex'),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    const requests = Array.from({ length: 20 }, () => authService.resetPassword({
+      email: user.email,
+      otp: '000000',
+      newPassword: 'NewPass123!',
+    }));
+    const results = await Promise.allSettled(requests);
+
+    expect(results.every((result) => result.status === 'rejected')).toBe(true);
+    const tokenDoc = await PasswordResetToken.findOne({ userId: user._id });
+    expect(tokenDoc.attempts).toBe(5);
+    expect(tokenDoc.usedAt).toBeTruthy();
+  });
+
+  test('JWT query tokens are rejected and password credential recovery route is removed', async () => {
+    const queryTokenRes = await request(app)
+      .get('/api/sos/507f1f77bcf86cd799439011/media/frontImage/file')
+      .query({token: adminToken});
+    expect(queryTokenRes.status).toBe(401);
+
+    const credentialsRes = await request(app)
+      .get(`/api/users/${adminUser._id}/credentials`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect([404, 405]).toContain(credentialsRes.status);
   });
 
   test('forgot-password and reset-password update password, prevent token reuse, and invalidate old JWTs', async () => {

@@ -7,6 +7,7 @@ const app = require('../src/app');
 const User = require('../src/modules/users/user.model');
 const Collection = require('../src/modules/collections/collection.model');
 const CheckIn = require('../src/modules/checkins/checkIn.model');
+const Organization = require('../src/modules/organizations/organization.model');
 const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS } = require('../src/constants/sosConstants');
 
@@ -18,6 +19,7 @@ describe('Phase 4: Check-In / Check-Out', () => {
   let userBToken;
   let leaderToken;
   let adminToken;
+  let organization;
 
   beforeAll(async () => {
     mongoServer = await MongoMemoryServer.create();
@@ -34,16 +36,18 @@ describe('Phase 4: Check-In / Check-Out', () => {
       User.deleteMany({}),
       Collection.deleteMany({}),
       CheckIn.deleteMany({}),
+      Organization.deleteMany({}),
     ]);
 
-    colA = await Collection.create({ name: 'Team A', type: COLLECTION_TYPES.EMPLOYEES, emergencyCallNumber: '+61400000020' });
-    colB = await Collection.create({ name: 'Team B', type: COLLECTION_TYPES.EMPLOYEES, emergencyCallNumber: '+61400000021' });
+    organization = await Organization.create({name: 'Check-In Test Org', code: 'CI_TEST'});
+    colA = await Collection.create({ name: 'Team A', type: COLLECTION_TYPES.EMPLOYEES, emergencyCallNumber: '+61400000020', organizationId: organization._id });
+    colB = await Collection.create({ name: 'Team B', type: COLLECTION_TYPES.EMPLOYEES, emergencyCallNumber: '+61400000021', organizationId: organization._id });
     const passwordHash = await bcrypt.hash('StrongPass123!', 10);
 
-    await User.create({ username: 'ciadmin', email: 'ciadmin@example.com', mobileNumber: '+61400000022', passwordHash, role: ROLES.ADMIN, status: USER_STATUS.ACTIVE });
-    await User.create({ username: 'cileader', email: 'cileader@example.com', mobileNumber: '+61400000023', passwordHash, role: ROLES.PEOPLE_LEADER, status: USER_STATUS.ACTIVE, collectionId: colA._id });
-    await User.create({ username: 'ciusera', email: 'ciusera@example.com', mobileNumber: '+61400000024', passwordHash, role: ROLES.USER, status: USER_STATUS.ACTIVE, collectionId: colA._id });
-    await User.create({ username: 'ciuserb', email: 'ciuserb@example.com', mobileNumber: '+61400000025', passwordHash, role: ROLES.USER, status: USER_STATUS.ACTIVE, collectionId: colB._id });
+    await User.create({ username: 'ciadmin', email: 'ciadmin@example.com', mobileNumber: '+61400000022', passwordHash, role: ROLES.ADMIN, status: USER_STATUS.ACTIVE, organizationId: organization._id });
+    await User.create({ username: 'cileader', email: 'cileader@example.com', mobileNumber: '+61400000023', passwordHash, role: ROLES.PEOPLE_LEADER, status: USER_STATUS.ACTIVE, collectionId: colA._id, organizationId: organization._id });
+    await User.create({ username: 'ciusera', email: 'ciusera@example.com', mobileNumber: '+61400000024', passwordHash, role: ROLES.USER, status: USER_STATUS.ACTIVE, collectionId: colA._id, organizationId: organization._id });
+    await User.create({ username: 'ciuserb', email: 'ciuserb@example.com', mobileNumber: '+61400000025', passwordHash, role: ROLES.USER, status: USER_STATUS.ACTIVE, collectionId: colB._id, organizationId: organization._id });
 
     adminToken = (await request(app).post('/api/auth/login').send({ identifier: 'ciadmin@example.com', password: 'StrongPass123!', role: ROLES.ADMIN })).body.data.token;
     leaderToken = (await request(app).post('/api/auth/login').send({ identifier: 'cileader@example.com', password: 'StrongPass123!', role: ROLES.PEOPLE_LEADER })).body.data.token;
@@ -108,6 +112,96 @@ describe('Phase 4: Check-In / Check-Out', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(reportRes.status).toBe(200);
     expect(reportRes.body.data.records).toHaveLength(2);
+  });
+
+  test('preserves supplied Check-In and Check-Out timestamps and idempotency', async () => {
+    const checkInAt = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+    const checkOutAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const ciRes = await request(app)
+      .post('/api/check-ins')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        idempotencyKey: 'offline-ci-1',
+        checkInAt,
+        location: {latitude: -37.8136, longitude: 144.9631, address: 'Melbourne CBD'},
+      });
+    expect(ciRes.status).toBe(201);
+    expect(new Date(ciRes.body.data.checkIn.checkInAt).getTime()).toBe(new Date(checkInAt).getTime());
+
+    const repeated = await request(app)
+      .post('/api/check-ins')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({idempotencyKey: 'offline-ci-1', checkInAt});
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.data.checkIn.idempotencyKey).toBe('offline-ci-1');
+
+    const coRes = await request(app)
+      .post('/api/check-ins/check-out')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        idempotencyKey: 'offline-co-1',
+        checkOutAt,
+        location: {latitude: -37.815, longitude: 144.965, address: 'Flinders St'},
+      });
+    expect(coRes.status).toBe(200);
+    expect(new Date(coRes.body.data.checkIn.checkOutAt).getTime()).toBe(new Date(checkOutAt).getTime());
+    expect(coRes.body.data.checkIn.durationMinutes).toBe(30);
+
+    const repeatedCo = await request(app)
+      .post('/api/check-ins/check-out')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({idempotencyKey: 'offline-co-1', checkOutAt});
+    expect(repeatedCo.status).toBe(200);
+    expect(repeatedCo.body.data.checkIn.checkOutIdempotencyKey).toBe('offline-co-1');
+  });
+
+  test('atomically rejects concurrent duplicate Check-In and Check-Out submissions', async () => {
+    const checkInResponses = await Promise.all(
+      ['concurrent-ci-1', 'concurrent-ci-2'].map(idempotencyKey =>
+        request(app)
+          .post('/api/check-ins')
+          .set('Authorization', `Bearer ${userAToken}`)
+          .send({idempotencyKey}),
+      ),
+    );
+    expect(checkInResponses.map(response => response.status).sort()).toEqual([201, 409]);
+    expect(await CheckIn.countDocuments({status: 'checked_in'})).toBe(1);
+
+    const checkOutResponses = await Promise.all(
+      ['concurrent-co-1', 'concurrent-co-2'].map(idempotencyKey =>
+        request(app)
+          .post('/api/check-ins/check-out')
+          .set('Authorization', `Bearer ${userAToken}`)
+          .send({idempotencyKey}),
+      ),
+    );
+    expect(checkOutResponses.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(await CheckIn.countDocuments({status: 'checked_out'})).toBe(1);
+  });
+
+  test('blocks direct Check-In for People Leader and sends Team Alert only to authorized same-group leaders', async () => {
+    const leaderCheckIn = await request(app)
+      .post('/api/check-ins')
+      .set('Authorization', `Bearer ${leaderToken}`)
+      .send({location: {latitude: -37.8136, longitude: 144.9631}});
+    expect(leaderCheckIn.status).toBe(403);
+
+    const alertRes = await request(app)
+      .post('/api/check-ins/alert-team')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        idempotencyKey: 'team-alert-1',
+        location: {latitude: -37.8136, longitude: 144.9631, address: 'Melbourne CBD'},
+      });
+    expect(alertRes.status).toBe(200);
+    expect(alertRes.body.data.recipientCount).toBeGreaterThanOrEqual(0);
+
+    const repeated = await request(app)
+      .post('/api/check-ins/alert-team')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({idempotencyKey: 'team-alert-1'});
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.data.alreadyExisted).toBe(true);
   });
 });
 

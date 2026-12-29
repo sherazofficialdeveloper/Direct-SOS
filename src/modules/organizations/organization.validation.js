@@ -1,15 +1,6 @@
 const { body, param } = require('express-validator');
 const { ORGANIZATION_STATUS } = require('./organization.model');
-
-function isValidIanaTimeZone(value) {
-  if (!value) return true;
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: String(value).trim() });
-    return true;
-  } catch {
-    return false;
-  }
-}
+const { isValidIanaTimeZone } = require('../welfare/schedule.util');
 
 const orgIdParamValidation = [
   param('id').isMongoId().withMessage('Invalid organization ID'),
@@ -28,7 +19,14 @@ const createOrganizationValidation = [
   body('contactEmail').optional({ values: 'falsy' }).isEmail().withMessage('Invalid contact email'),
   body('contactPhone').optional().isString().isLength({ max: 40 }),
   body('address').optional().isString().isLength({ max: 300 }),
-  body('timezone').optional({ values: 'falsy' }).custom(isValidIanaTimeZone).withMessage('Invalid IANA timezone'),
+  body('timezone')
+    .exists().withMessage('Organization timezone is required')
+    .bail()
+    .isString()
+    .trim()
+    .notEmpty()
+    .custom(isValidIanaTimeZone)
+    .withMessage('A valid organization IANA timezone is required'),
   body('features.videoCalling.enabled').optional().isBoolean(),
   body('features.locationTracking.enabled').optional().isBoolean(),
   body('features.consentManagement.enabled').optional().isBoolean(),
@@ -47,7 +45,13 @@ const updateOrganizationValidation = [
   body('contactEmail').optional({ values: 'falsy' }).isEmail().withMessage('Invalid contact email'),
   body('contactPhone').optional().isString().isLength({ max: 40 }),
   body('address').optional().isString().isLength({ max: 300 }),
-  body('timezone').optional({ values: 'falsy' }).custom(isValidIanaTimeZone).withMessage('Invalid IANA timezone'),
+  body('timezone')
+    .optional()
+    .isString()
+    .trim()
+    .notEmpty()
+    .custom(isValidIanaTimeZone)
+    .withMessage('A valid organization IANA timezone is required'),
 ];
 
 const updateOrganizationStatusValidation = [

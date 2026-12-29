@@ -78,14 +78,14 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'WP2 Alpha', code: 'WP2A', features: { consentManagement: { enabled: true } } })
+        .send({ name: 'WP2 Alpha', code: 'WP2A', timezone: 'Australia/Melbourne', features: { consentManagement: { enabled: true } } })
     ).body.data.organization;
 
     orgB = (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'WP2 Beta', code: 'WP2B' })
+        .send({ name: 'WP2 Beta', code: 'WP2B', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     groupA = await Collection.create({

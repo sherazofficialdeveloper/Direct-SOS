@@ -73,8 +73,7 @@ async function sendToToken({ token, title, body, data }) {
 
   if (!hasRealFirebaseConfig()) {
     logger.warn(
-      'FCM provider not configured (FIREBASE_PROJECT_ID/FIREBASE_CLIENT_EMAIL/FIREBASE_PRIVATE_KEY); device delivery remains unavailable until real project credentials are provided.',
-      { token }
+      'FCM provider not configured (FIREBASE_PROJECT_ID/FIREBASE_CLIENT_EMAIL/FIREBASE_PRIVATE_KEY); device delivery remains unavailable until real project credentials are provided.'
     );
 
     return {

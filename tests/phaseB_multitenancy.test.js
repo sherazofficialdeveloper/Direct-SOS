@@ -74,14 +74,14 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     const orgARes = await request(app)
       .post('/api/organizations')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Alpha Care', code: 'ALPHA', contactEmail: 'alpha@example.com' });
+      .send({ name: 'Alpha Care', code: 'ALPHA', contactEmail: 'alpha@example.com', timezone: 'Australia/Melbourne' });
     expect(orgARes.status).toBe(201);
     orgA = orgARes.body.data.organization;
 
     const orgBRes = await request(app)
       .post('/api/organizations')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Beta Care', code: 'BETA', contactEmail: 'beta@example.com' });
+      .send({ name: 'Beta Care', code: 'BETA', contactEmail: 'beta@example.com', timezone: 'Australia/Melbourne' });
     expect(orgBRes.status).toBe(201);
     orgB = orgBRes.body.data.organization;
 
@@ -162,7 +162,7 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     const dupRes = await request(app)
       .post('/api/organizations')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Duplicate Code', code: 'alpha' });
+      .send({ name: 'Duplicate Code', code: 'alpha', timezone: 'Australia/Melbourne' });
     expect(dupRes.status).toBe(409);
 
     const listRes = await request(app)
@@ -317,8 +317,10 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     await new Promise((resolve) => server.listen(0, resolve));
     const port = server.address().port;
 
-    const wsA = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${userAToken}`);
-    const wsB = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${userBToken}`);
+    const wsA = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const wsB = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    wsA.once('open', () => wsA.send(JSON.stringify({ type: 'authenticate', token: userAToken })));
+    wsB.once('open', () => wsB.send(JSON.stringify({ type: 'authenticate', token: userBToken })));
 
     await Promise.all([
       new Promise((resolve) => wsA.once('message', resolve)),
@@ -488,7 +490,7 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     const dupCreate = await request(app)
       .post('/api/organizations')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Enforix', code: 'ENFORIX' });
+      .send({ name: 'Enforix', code: 'ENFORIX', timezone: 'Australia/Melbourne' });
     expect(dupCreate.status).toBe(409);
 
     const deactivateEnforix = await request(app)

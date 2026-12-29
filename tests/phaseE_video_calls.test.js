@@ -87,14 +87,14 @@ describe('Phase E: SOS-Triggered Agora One-to-One Video Calling & Forwarding', (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Org Alpha', code: 'EALPHA' })
+        .send({ name: 'Org Alpha', code: 'EALPHA', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     orgB = (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Org Beta', code: 'EBETA' })
+        .send({ name: 'Org Beta', code: 'EBETA', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     // Enable videoCalling for Org Alpha only initially

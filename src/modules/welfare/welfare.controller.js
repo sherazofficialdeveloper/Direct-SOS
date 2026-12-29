@@ -16,6 +16,7 @@ const triggerCycle = asyncHandler(async (req, res) => {
   const cycles = await welfareService.triggerWelfareCheckCycle({
     collectionId: req.body.collectionId,
     scheduledFor: req.body.scheduledFor || new Date(),
+    reqUser: req.user,
   });
   ApiResponse.send(res, {
     statusCode: httpStatus.CREATED,

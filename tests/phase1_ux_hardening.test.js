@@ -66,14 +66,14 @@ describe('Phase 1 Backend Hardening: Public Orgs, Strict Role Login, Org Deactiv
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Active Org', code: 'ACTORG' })
+        .send({ name: 'Active Org', code: 'ACTORG', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     orgInactive = (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Inactive Org', code: 'INACTORG', status: 'inactive' })
+        .send({ name: 'Inactive Org', code: 'INACTORG', status: 'inactive', timezone: 'Australia/Melbourne' })
     ).body.data.organization;
 
     groupA = await Collection.create({

@@ -6,6 +6,7 @@ const notificationService = require('../notifications/notification.service');
 const pushTokenService = require('../notifications/pushToken.service');
 const pushProvider = require('../../services/push/push.provider');
 const emailProvider = require('../../services/email/email.provider');
+const smsProvider = require('../../services/sms/sms.provider');
 const Sos = require('./sos.model');
 const { retryWithBackoff } = require('../../utils/retryWithBackoff');
 const { setComponentStatus } = require('./component.util');
@@ -114,6 +115,58 @@ async function dispatchNotification(sos, user, collection) {
     logger.error('Push/notification dispatch failed', { sosId: sos._id.toString(), error: err.message });
     await setComponentStatus(sos._id, COMPONENT_NAMES.PUSH, COMPONENT_STATUS.FAILED, {
       error: safeErrorMessage(err, 'Notification delivery failed'),
+    });
+  }
+}
+
+async function dispatchSms(sos, recipients, renderedMessage) {
+  await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.PROCESSING);
+  if (!smsProvider.isConfigured()) {
+    await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.UNSUPPORTED, {
+      error: 'SMS provider credentials are not configured',
+    });
+    return;
+  }
+  const phoneNumbers = Array.from(new Set(
+    (recipients || []).map(recipient => String(recipient.mobileNumber || '').trim()).filter(Boolean),
+  ));
+  if (phoneNumbers.length === 0) {
+    await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.SKIPPED, {
+      error: 'No authorized SMS recipients',
+    });
+    return;
+  }
+  try {
+    const results = await Promise.allSettled(phoneNumbers.map(phoneNumber =>
+      retryWithBackoff(
+        () => smsProvider.sendSms({to: phoneNumber, body: renderedMessage}),
+        {maxRetries: 2, baseDelayMs: 200, maxDelayMs: 2000, isRetryable: () => true},
+      ).then(result => ({phoneNumber, result: result.result || result})),
+    ));
+    const sentCount = results.filter(item =>
+      item.status === 'fulfilled'
+      && item.value?.result?.status === 'sent',
+    ).length;
+    if (sentCount === phoneNumbers.length) {
+      await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.SUCCESS, {
+        sentCount,
+        recipientCount: phoneNumbers.length,
+      });
+    } else if (sentCount > 0) {
+      await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.UNKNOWN, {
+        sentCount,
+        recipientCount: phoneNumbers.length,
+        error: 'Some SMS recipients were not accepted',
+      });
+    } else {
+      await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.FAILED, {
+        recipientCount: phoneNumbers.length,
+        error: 'No SMS provider delivery was accepted',
+      });
+    }
+  } catch (error) {
+    await setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.FAILED, {
+      error: 'SMS dispatch failed',
     });
   }
 }
@@ -254,15 +307,13 @@ async function dispatchSos(sos) {
   const dispatchTasks = [
     dispatchNotification(sos, user, collection),
     dispatchEmail(sos, recipients, `SOS Alert — ${user.username}`, renderedMessage),
+    dispatchSms(sos, recipients, renderedMessage),
   ];
 
   // Assistant SOS tracks SMS / voice / outbound call provider status honestly:
   // when provider credentials are absent, record UNSUPPORTED rather than simulating delivery.
   if (sos.incidentType === SOS_TYPES.ASSISTANT) {
     dispatchTasks.push(
-      setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.UNSUPPORTED, {
-        error: 'SMS provider credentials are not configured',
-      }),
       setComponentStatus(sos._id, COMPONENT_NAMES.CALL, COMPONENT_STATUS.UNSUPPORTED, {
         error: 'Voice/outbound calling provider credentials are not configured',
       })

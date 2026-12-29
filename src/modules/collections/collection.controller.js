@@ -5,7 +5,7 @@ const ApiResponse = require('../../utils/ApiResponse');
 const httpStatus = require('../../constants/httpStatus');
 
 const createCollection = asyncHandler(async (req, res) => {
-  const { type, name, emergencyCallNumber, organizationId } = req.body;
+  const { type, name, emergencyCallNumber, organizationId, welfareSchedule } = req.body;
   const resolvedOrgId = req.user.role === 'admin'
     ? (organizationId || null)
     : (req.user.organizationId || null);
@@ -14,6 +14,7 @@ const createCollection = asyncHandler(async (req, res) => {
     name,
     emergencyCallNumber,
     organizationId: resolvedOrgId,
+    welfareSchedule,
   });
   ApiResponse.send(res, { statusCode: httpStatus.CREATED, message: 'Collection created', data: { collection } });
 });
@@ -49,8 +50,8 @@ const deleteCollection = asyncHandler(async (req, res) => {
 
 const updateCollection = asyncHandler(async (req, res) => {
   await collectionService.getCollectionById(req.params.id, req.user);
-  const { type, name, emergencyCallNumber } = req.body;
-  const collection = await collectionService.updateCollection(req.params.id, { type, name, emergencyCallNumber });
+  const { type, name, emergencyCallNumber, welfareSchedule } = req.body;
+  const collection = await collectionService.updateCollection(req.params.id, { type, name, emergencyCallNumber, welfareSchedule });
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Collection updated', data: { collection } });
 });
 

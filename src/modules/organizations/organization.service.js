@@ -23,6 +23,7 @@ const { ROLES } = require('../../constants/roles');
 const { USER_STATUS } = require('../../constants/sosConstants');
 const escapeRegex = require('../../utils/escapeRegex');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
+const { isValidIanaTimeZone } = require('../welfare/schedule.util');
 
 const ENFORIX_EXCLUDE_FILTER = {
   name: { $not: /^enforix$/i },
@@ -215,6 +216,10 @@ async function getOrganizationById(id) {
 }
 
 async function createOrganization(payload, reqUser) {
+  const timezone = String(payload.timezone || '').trim();
+  if (!isValidIanaTimeZone(timezone)) {
+    throw ApiError.badRequest('A valid organization IANA timezone is required');
+  }
   const code = String(payload.code || '').trim().toUpperCase();
   if (/^enforix$/i.test(String(payload.name || '').trim()) || code === 'ENFORIX') {
     throw ApiError.conflict('Enforix is a reserved platform organization name');
@@ -231,7 +236,7 @@ async function createOrganization(payload, reqUser) {
     contactEmail: payload.contactEmail || '',
     contactPhone: payload.contactPhone || '',
     address: payload.address || '',
-    timezone: payload.timezone !== undefined ? String(payload.timezone).trim() : 'Australia/Melbourne',
+    timezone,
     features: {
       videoCalling: { enabled: Boolean(payload.features?.videoCalling?.enabled ?? false) },
       locationTracking: { enabled: Boolean(payload.features?.locationTracking?.enabled ?? true) },
@@ -277,7 +282,13 @@ async function updateOrganization(id, payload, reqUser) {
   if (payload.contactEmail !== undefined) org.contactEmail = payload.contactEmail;
   if (payload.contactPhone !== undefined) org.contactPhone = payload.contactPhone;
   if (payload.address !== undefined) org.address = payload.address;
-  if (payload.timezone !== undefined) org.timezone = String(payload.timezone).trim();
+  if (payload.timezone !== undefined) {
+    const timezone = String(payload.timezone).trim();
+    if (!isValidIanaTimeZone(timezone)) {
+      throw ApiError.badRequest('A valid organization IANA timezone is required');
+    }
+    org.timezone = timezone;
+  }
   org.updatedBy = reqUser._id;
 
   await org.save();

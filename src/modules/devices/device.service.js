@@ -81,7 +81,8 @@ async function notifySuperAdminsOfDeviceEvent({ eventType, device, user, actor, 
     if (tokens.length && typeof pushProvider.sendToToken === 'function') {
       await Promise.allSettled(
         tokens.map((token) =>
-          pushProvider.sendToToken(token, {
+            pushProvider.sendToToken({
+              token,
             title,
             body,
             data: { category: 'device', eventType, deviceId: device.deviceId },
@@ -365,6 +366,10 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
     device.reactivatedBy = actor._id || actor.id;
   }
   await device.save();
+
+  if (status === DEVICE_STATUS.BLOCKED) {
+    wsHub.disconnectDeviceClients(device.deviceId, 'Device session revoked');
+  }
 
   const eventType = status === DEVICE_STATUS.BLOCKED
     ? DEVICE_EVENT_TYPES.DEVICE_BLOCKED

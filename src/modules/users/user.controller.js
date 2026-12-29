@@ -95,11 +95,6 @@ const setPassword = asyncHandler(async (req, res) => {
 });
 
 
-const getCredentials = asyncHandler(async (req, res) => {
-  const credentials = await userService.getCredentials(req.params.id);
-  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Credentials retrieved', data: { credentials } });
-});
-
 const activateUser = asyncHandler(async (req, res) => {
   const user = await userService.activateUser(req.params.id, req.user);
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'User activated', data: { user } });
@@ -125,7 +120,6 @@ module.exports = {
   getUser,
   updateUser,
   setPassword,
-  getCredentials,
   activateUser,
   deactivateUser,
   deleteUser,

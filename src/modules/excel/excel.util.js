@@ -17,7 +17,7 @@ function sanitizeExcelCell(value) {
     return value.toISOString();
   }
   const str = String(value);
-  if (/^[\s]*[=+\-@\t\r]/.test(str)) {
+  if (/^[\s\u0000-\u001F\u007F-\u009F]*[=+\-@]/.test(str)) {
     return `'${str}`;
   }
   return str;

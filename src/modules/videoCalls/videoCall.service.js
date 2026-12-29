@@ -141,7 +141,8 @@ async function notifyIncomingCall({ videoCall, caller, recipient, group, attempt
     const tokens = await PushToken.find({ userId: recipient._id, active: true }).lean();
     for (const t of tokens) {
       // eslint-disable-next-line no-await-in-loop
-      await pushProvider.sendToToken(t.token, {
+      await pushProvider.sendToToken({
+        token: t.token,
         title: `Incoming SOS Video Call — ${caller.username || 'User'}`,
         body: `SOS triggered in ${group?.name || 'your group'}. Tap to answer.`,
         data: {

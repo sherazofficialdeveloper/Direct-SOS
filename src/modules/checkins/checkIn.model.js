@@ -66,6 +66,14 @@ checkInSchema.index(
   { userId: 1, status: 1 },
   { unique: true, partialFilterExpression: { status: CHECKIN_STATUS.CHECKED_IN } }
 );
+checkInSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  { unique: true, sparse: true },
+);
+checkInSchema.index(
+  { userId: 1, checkOutIdempotencyKey: 1 },
+  { unique: true, sparse: true },
+);
 
 const CheckIn = mongoose.model('CheckIn', checkInSchema);
 

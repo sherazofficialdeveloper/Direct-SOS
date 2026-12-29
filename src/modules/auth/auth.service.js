@@ -26,6 +26,7 @@ const emailService = require('../emails/email.service');
 const emailProvider = require('../../services/email/email.provider');
 const { passwordResetTemplate } = require('../emails/email.templates');
 const { EMAIL_CATEGORIES } = require('../emails/emailLog.model');
+const wsHub = require('../../services/realtime/wsHub');
 
 const MFA_EMAIL_OTP_TTL_MS = 10 * 60 * 1000;
 const MFA_EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -738,6 +739,36 @@ function hashResetOtp(email, otp) {
   return hashResetToken(`${cleanEmail}:${cleanOtp}`);
 }
 
+async function recordFailedPasswordResetAttempt(recordId, now = new Date()) {
+  const nextAttempts = { $add: [{ $ifNull: ['$attempts', 0] }, 1] };
+  const updated = await PasswordResetToken.findOneAndUpdate(
+    {
+      _id: recordId,
+      usedAt: null,
+      expiresAt: { $gt: now },
+      $or: [
+        { attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS } },
+        { attempts: { $exists: false } },
+      ],
+    },
+    [{
+      $set: {
+        attempts: nextAttempts,
+        usedAt: {
+          $cond: [
+            { $gte: [nextAttempts, PASSWORD_RESET_MAX_ATTEMPTS] },
+            now,
+            { $ifNull: ['$usedAt', null] },
+          ],
+        },
+      },
+    }],
+    { returnDocument: 'after', updatePipeline: true },
+  );
+
+  return Boolean(updated);
+}
+
 async function requestPasswordReset(emailInput) {
   const email = String(emailInput || '').trim().toLowerCase();
   const user = await User.findOne({ email, deletedAt: null }).select('_id email fullName username status organizationId role');
@@ -812,18 +843,24 @@ async function verifyPasswordResetOtp(emailInput, otpInput) {
 
   const expectedHash = hashResetOtp(email, cleanOtp);
   if (activeRecord.tokenHash !== expectedHash) {
-    const nextAttempts = (activeRecord.attempts || 0) + 1;
-    await PasswordResetToken.updateOne(
-      { _id: activeRecord._id },
-      {
-        $inc: { attempts: 1 },
-        ...(nextAttempts >= PASSWORD_RESET_MAX_ATTEMPTS ? { $set: { usedAt: new Date() } } : {}),
-      }
-    );
+    await recordFailedPasswordResetAttempt(activeRecord._id);
     throw ApiError.badRequest('This OTP is invalid or has expired');
   }
 
-  await PasswordResetToken.updateOne({ _id: activeRecord._id }, { $set: { verifiedAt: new Date() } });
+  const verifiedAt = new Date();
+  const verifiedRecord = await PasswordResetToken.findOneAndUpdate(
+    {
+      _id: activeRecord._id,
+      usedAt: null,
+      attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
+      expiresAt: { $gt: verifiedAt },
+    },
+    { $set: { verifiedAt } },
+    { returnDocument: 'after' },
+  );
+  if (!verifiedRecord) {
+    throw ApiError.badRequest('This OTP is invalid or has expired');
+  }
   return { verified: true };
 }
 
@@ -832,23 +869,38 @@ async function resetPassword({ email: emailInput, otp: otpInput, newPassword }) 
   const cleanOtp = String(otpInput || '').replace(/\s+/g, '');
   const tokenHash = hashResetOtp(email, cleanOtp);
 
-  const record = await PasswordResetToken.findOneAndUpdate(
+  const record = await PasswordResetToken.findOne({
+    email,
+    usedAt: null,
+    attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
+    expiresAt: { $gt: new Date() },
+  }).select('+tokenHash').sort({ createdAt: -1 });
+
+  if (!record) throw ApiError.badRequest('This OTP is invalid or has expired');
+  if ((record.attempts || 0) >= PASSWORD_RESET_MAX_ATTEMPTS) {
+    await PasswordResetToken.updateOne({ _id: record._id }, { $set: { usedAt: new Date() } });
+    throw new ApiError(429, 'Too many invalid OTP attempts. Please request a new code.');
+  }
+
+  if (record.tokenHash !== tokenHash) {
+    await recordFailedPasswordResetAttempt(record._id);
+    throw ApiError.badRequest('This OTP is invalid or has expired');
+  }
+  const consumed = await PasswordResetToken.findOneAndUpdate(
     {
+      _id: record._id,
       email,
       tokenHash,
       usedAt: null,
       attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
       expiresAt: { $gt: new Date() },
     },
-    { $set: { usedAt: new Date() } },
-    { new: true }
+    {$set: {usedAt: new Date()}},
+    {new: true},
   );
+  if (!consumed) throw ApiError.badRequest('This OTP is invalid or has expired');
 
-  if (!record) {
-    throw ApiError.badRequest('This OTP is invalid or has expired');
-  }
-
-  const user = await User.findById(record.userId);
+  const user = await User.findById(consumed.userId);
   if (!user || user.deletedAt || user.status !== USER_STATUS.ACTIVE) {
     throw ApiError.badRequest('Account is unavailable for password reset');
   }
@@ -856,6 +908,7 @@ async function resetPassword({ email: emailInput, otp: otpInput, newPassword }) 
   await user.setPassword(newPassword);
   user.tokenVersion = (typeof user.tokenVersion === 'number' ? user.tokenVersion : 0) + 1;
   await user.save();
+  wsHub.disconnectUserClients(user._id, 'Session revoked. Sign in again.');
 
   await auditService.recordAuditEvent({
     actorId: user._id,

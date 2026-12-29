@@ -36,6 +36,39 @@ describe('scheduler durability', () => {
     expect(persisted.payload.foo).toBe('bar');
   });
 
+  test('a deterministic job key deduplicates scheduling and retries failed work', async () => {
+    const jobKey = 'test:one-cycle:first-reminder';
+    const first = await schedulerService.scheduleJob(
+      'test_idempotent_job',
+      {cycleId: 'cycle-1'},
+      new Date(Date.now() - 1000),
+      jobKey,
+    );
+    const duplicate = await schedulerService.scheduleJob(
+      'test_idempotent_job',
+      {cycleId: 'cycle-1'},
+      new Date(),
+      jobKey,
+    );
+    expect(String(duplicate._id)).toBe(String(first._id));
+    expect(await ScheduledJob.countDocuments({jobKey})).toBe(1);
+
+    await ScheduledJob.updateOne(
+      {_id: first._id},
+      {$set: {status: ScheduledJob.JOB_STATUS.FAILED, attempts: 5, lastError: 'temporary failure'}},
+    );
+    const retried = await schedulerService.scheduleJob(
+      'test_idempotent_job',
+      {cycleId: 'cycle-1'},
+      new Date(Date.now() - 1000),
+      jobKey,
+    );
+    expect(String(retried._id)).toBe(String(first._id));
+    expect(retried.status).toBe(ScheduledJob.JOB_STATUS.PENDING);
+    expect(retried.attempts).toBe(0);
+    expect(retried.lastError).toBeNull();
+  });
+
   test('a due job runs exactly once via the poller, even across a simulated restart', async () => {
     let callCount = 0;
     schedulerService.registerHandler('test_restart_job', async () => {

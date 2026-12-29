@@ -29,7 +29,7 @@ const exportReport = asyncHandler(async (req, res) => {
   }
 
   if (format === 'xlsx' || format === 'excel') {
-    const rows = Array.isArray(report.rows) ? report.rows : [];
+    const rows = Array.isArray(report.records) ? report.records : [];
     const keys = rows.length > 0 ? Object.keys(rows[0]) : ['category', 'total'];
     const buffer = await buildWorkbookBuffer([
       {

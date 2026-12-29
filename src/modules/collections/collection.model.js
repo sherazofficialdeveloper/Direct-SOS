@@ -41,8 +41,22 @@ const collectionSchema = new Schema(
     },
     welfareSchedule: {
       enabled: { type: Boolean, default: false },
+      type: { type: String, enum: ['overnight', 'weekend', 'before8'], default: null },
       reminderTime: { type: String, trim: true, default: '' },
-      timezone: { type: String, trim: true, default: 'Australia/Melbourne' },
+      intervalMinutes: { type: Number, min: 1, default: null },
+      workingHours: {
+        start: { type: String, trim: true, default: '' },
+        end: { type: String, trim: true, default: '' },
+      },
+      memberIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+      leaderIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+      memberSchedules: [
+        {
+          userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+          start: { type: String, trim: true, default: '' },
+          end: { type: String, trim: true, default: '' },
+        },
+      ],
     },
     videoCallSettings: {
       allowAllUsers: { type: Boolean, default: false },

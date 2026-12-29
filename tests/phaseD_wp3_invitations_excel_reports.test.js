@@ -294,6 +294,8 @@ describe('Phase D WP3: Invitations, Excel .xlsx Import/Export & Monthly Reports'
       expect(sanitizeExcelCell('+SUM(A1)')).toBe("'+SUM(A1)");
       expect(sanitizeExcelCell('-2+3')).toBe("'-2+3");
       expect(sanitizeExcelCell('@IMPORT')).toBe("'@IMPORT");
+      expect(sanitizeExcelCell(' \t=IMPORT')).toBe("' \t=IMPORT");
+      expect(sanitizeExcelCell('\u0000@IMPORT')).toBe("'\u0000@IMPORT");
 
       // User role blocked
       const userExport = await request(app)

@@ -9,6 +9,7 @@ const Collection = require('../src/modules/collections/collection.model');
 const Sos = require('../src/modules/sos/sos.model');
 const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS, SOS_STATUS, SOS_TYPES } = require('../src/constants/sosConstants');
+const { buildCsvBuffer } = require('../src/modules/reports/report.service');
 
 describe('Phase 3: Centralized Reporting System', () => {
   let mongoServer;
@@ -226,6 +227,30 @@ describe('Phase 3: Centralized Reporting System', () => {
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
     expect(pdfRes.body.toString('utf8')).toContain('%PDF-1.4');
+  });
+
+  test('CSV exports neutralize formula prefixes while preserving ordinary values', () => {
+    const csv = buildCsvBuffer({
+      records: [{
+        equals: '=1+1',
+        plus: '+SUM(A1)',
+        minus: '-1+2',
+        at: '@SUM(A1)',
+        whitespace: ' \t=2+2',
+        control: '\u0000=3+3',
+        ordinary: 'Safe value',
+        numeric: -42,
+      }],
+    }).toString('utf8');
+
+    expect(csv).toContain("'=1+1");
+    expect(csv).toContain("'+SUM(A1)");
+    expect(csv).toContain("'-1+2");
+    expect(csv).toContain("'@SUM(A1)");
+    expect(csv).toContain("' \t=2+2");
+    expect(csv).toContain("'\u0000=3+3");
+    expect(csv).toContain('Safe value');
+    expect(csv).toContain('-42');
   });
 });
 

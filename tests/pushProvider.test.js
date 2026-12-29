@@ -26,6 +26,8 @@ describe('FCM provider readiness', () => {
 
     jest.resetModules();
     const provider = require('../src/services/push/push.provider');
+    const logger = require('../src/config/logger');
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
 
     expect(provider.isConfigured()).toBe(false);
     const result = await provider.sendToToken({
@@ -38,5 +40,8 @@ describe('FCM provider readiness', () => {
     expect(result.status).toBe('unsupported');
     expect(result.error).toMatch(/configured/i);
     expect(result.providerMessageId).toBeUndefined();
+    expect(warnSpy).toHaveBeenCalled();
+    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('device-token-without-firebase');
+    warnSpy.mockRestore();
   });
 });

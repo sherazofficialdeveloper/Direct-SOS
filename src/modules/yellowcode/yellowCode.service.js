@@ -169,7 +169,8 @@ async function checkProximity(reqUser, { latitude, longitude }) {
         if (tokens.length && typeof pushProvider.sendToToken === 'function') {
           await Promise.allSettled(
             tokens.map((token) =>
-              pushProvider.sendToToken(token, {
+              pushProvider.sendToToken({
+                token,
                 title,
                 body,
                 data: { category: 'yellow_code', yellowCodeId: String(code._id) },

@@ -39,5 +39,14 @@ const getCheckIn = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createCheckIn, checkOut, listCheckIns, getCheckIn };
+const alertTeam = asyncHandler(async (req, res) => {
+  const result = await checkInService.alertTeam(req.user, req.body);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: result.alreadyExisted ? 'Team alert already sent' : 'Team alert sent',
+    data: result,
+  });
+});
+
+module.exports = { createCheckIn, checkOut, alertTeam, listCheckIns, getCheckIn };
 

@@ -6,6 +6,7 @@ const { COLLECTION_TYPES } = require('../../constants/sosConstants');
 const { ROLES } = require('../../constants/roles');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 const escapeRegex = require('../../utils/escapeRegex');
+const { parseTime } = require('../welfare/schedule.util');
 
 function titleCase(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
@@ -37,13 +38,118 @@ function resolveName(type, name) {
   return trimmed || titleCase(type);
 }
 
-async function createCollection({ type, name, emergencyCallNumber, organizationId = null }) {
+async function normalizeWelfareSchedule(raw, organizationId) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      enabled: false,
+      type: null,
+      reminderTime: '',
+      intervalMinutes: null,
+      workingHours: {start: '', end: ''},
+      memberIds: [],
+      leaderIds: [],
+      memberSchedules: [],
+    };
+  }
+  const enabled = raw.enabled === true;
+  const type = raw.type;
+  const intervalMinutes = Number(raw.intervalMinutes);
+  const start = String(raw.workingHours?.start || '').trim();
+  const end = String(raw.workingHours?.end || '').trim();
+  const reminderTime = String(raw.reminderTime || '').trim();
+  if (enabled && !['overnight', 'weekend', 'before8'].includes(type)) {
+    throw ApiError.badRequest('An enabled Welfare Timer requires a supported schedule type');
+  }
+  if (enabled && (
+    !Number.isSafeInteger(intervalMinutes) ||
+    intervalMinutes < 1 ||
+    parseTime(start) === null ||
+    parseTime(end) === null ||
+    parseTime(start) === parseTime(end)
+  )) {
+    throw ApiError.badRequest('An enabled Welfare Timer requires valid group hours and a positive reminder interval');
+  }
+  if (enabled && type === 'before8' && (
+    parseTime(reminderTime) === null ||
+    parseTime(reminderTime) > 20 * 60
+  )) {
+    throw ApiError.badRequest('Before-8 Welfare Timer requires a cutoff time at or before 8:00 PM');
+  }
+
+  const memberIds = Array.from(new Set((Array.isArray(raw.memberIds) ? raw.memberIds : []).map(String)));
+  const leaderIds = Array.from(new Set((Array.isArray(raw.leaderIds) ? raw.leaderIds : []).map(String)));
+  const memberSchedules = (Array.isArray(raw.memberSchedules) ? raw.memberSchedules : []).map(item => ({
+    userId: String(item.userId || ''),
+    start: String(item.start || '').trim(),
+    end: String(item.end || '').trim(),
+  }));
+  const uniqueScheduleIds = new Set();
+  for (const schedule of memberSchedules) {
+    if (
+      !memberIds.includes(schedule.userId) ||
+      uniqueScheduleIds.has(schedule.userId) ||
+      (schedule.start && parseTime(schedule.start) === null) ||
+      (schedule.end && parseTime(schedule.end) === null) ||
+      (schedule.start && schedule.end && parseTime(schedule.start) === parseTime(schedule.end))
+    ) {
+      throw ApiError.badRequest('Member working hours must be valid and belong to selected Welfare Timer members');
+    }
+    uniqueScheduleIds.add(schedule.userId);
+  }
+
+  if (enabled && (!organizationId || !memberIds.length)) {
+    throw ApiError.badRequest('An enabled Welfare Timer requires an organization and at least one selected User');
+  }
+  const assignedIds = [...memberIds, ...leaderIds];
+  if (assignedIds.length) {
+    if (!organizationId) {
+      throw ApiError.badRequest('Welfare Timer members and leaders require an organization');
+    }
+    const assignedUsers = await User.find({
+      _id: {$in: assignedIds},
+      organizationId,
+      deletedAt: null,
+    }).select('_id role groupMemberships').lean();
+    const usersById = new Map(assignedUsers.map(user => [String(user._id), user]));
+    if (assignedUsers.length !== new Set(assignedIds).size) {
+      throw ApiError.badRequest('Every Welfare Timer member and People Leader must belong to this organization');
+    }
+    if (memberIds.some(id => usersById.get(id)?.role !== ROLES.USER)) {
+      throw ApiError.badRequest('Welfare Timer members must be User accounts');
+    }
+    if (leaderIds.some(id => {
+      const leader = usersById.get(id);
+      return !leader || (
+        leader.role !== ROLES.PEOPLE_LEADER &&
+        !(leader.groupMemberships || []).some(item => ['boss', 'people leader'].includes(String(item.role).toLowerCase()))
+      );
+    })) {
+      throw ApiError.badRequest('Welfare Timer escalation recipients must be People Leaders in this organization');
+    }
+  }
+
+  return {
+    enabled,
+    type: ['overnight', 'weekend', 'before8'].includes(type) ? type : null,
+    reminderTime,
+    intervalMinutes: enabled ? intervalMinutes : (Number.isSafeInteger(intervalMinutes) && intervalMinutes > 0 ? intervalMinutes : null),
+    workingHours: {start, end},
+    memberIds,
+    leaderIds,
+    memberSchedules,
+  };
+}
+
+async function createCollection({ type, name, emergencyCallNumber, organizationId = null, welfareSchedule }) {
   const resolvedName = resolveName(type, name);
+  const normalizedWelfareSchedule = await normalizeWelfareSchedule(welfareSchedule, organizationId);
   const collection = await Collection.create({
     type,
     name: resolvedName,
     emergencyCallNumber,
     organizationId: organizationId || null,
+    isWelfareCheckGroup: normalizedWelfareSchedule.enabled,
+    welfareSchedule: normalizedWelfareSchedule,
   });
   return collection;
 }
@@ -164,6 +270,10 @@ async function updateCollection(id, updates) {
   if (updates.emergencyCallNumber !== undefined) {
     collection.emergencyCallNumber = updates.emergencyCallNumber;
   }
+  if (updates.welfareSchedule !== undefined) {
+    collection.welfareSchedule = await normalizeWelfareSchedule(updates.welfareSchedule, collection.organizationId);
+    collection.isWelfareCheckGroup = collection.welfareSchedule.enabled;
+  }
 
   await collection.save();
   return collection;
@@ -214,7 +324,7 @@ async function getMyCollections(reqUser) {
       ...orgFilter,
       isDeleted: { $ne: true },
     })
-      .select('_id name type emergencyCallNumber organizationId isActive')
+      .select('_id name type emergencyCallNumber organizationId isActive isWelfareCheckGroup welfareSchedule')
       .lean(),
     User.find({
       ...orgFilter,

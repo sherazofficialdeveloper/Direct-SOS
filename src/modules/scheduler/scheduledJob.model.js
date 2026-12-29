@@ -28,6 +28,11 @@ const scheduledJobSchema = new Schema(
       type: String,
       required: true,
     },
+    jobKey: {
+      type: String,
+      default: undefined,
+      trim: true,
+    },
     // Arbitrary small payload identifying what the job acts on
     // (e.g. { sosId }). Kept schemaless since different job types need
     // different shapes, and this collection has no business logic of
@@ -67,6 +72,10 @@ const scheduledJobSchema = new Schema(
 
 // Primary access pattern: "find due pending jobs", ordered by run time.
 scheduledJobSchema.index({ status: 1, runAt: 1 });
+scheduledJobSchema.index(
+  { jobKey: 1 },
+  { unique: true, partialFilterExpression: { jobKey: { $type: 'string' } } }
+);
 // Used to cancel a job for a specific entity (e.g. an SOS being cancelled).
 scheduledJobSchema.index({ type: 1, 'payload.sosId': 1, status: 1 });
 

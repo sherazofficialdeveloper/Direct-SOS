@@ -8,9 +8,26 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../src/app');
 const User = require('../src/modules/users/user.model');
 const Collection = require('../src/modules/collections/collection.model');
+const PasswordResetToken = require('../src/modules/auth/passwordResetToken.model');
+const Device = require('../src/modules/devices/device.model');
+const authService = require('../src/modules/auth/auth.service');
 const wsHub = require('../src/services/realtime/wsHub');
+const { generateToken } = require('../src/utils/jwt');
 const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS } = require('../src/constants/sosConstants');
+const crypto = require('crypto');
+
+function connectAuthenticatedSocket(port, token) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  ws.once('open', () => {
+    ws.send(JSON.stringify({ type: 'authenticate', token }));
+  });
+  return ws;
+}
+
+function waitForSocketClose(ws) {
+  return new Promise((resolve) => ws.once('close', (code) => resolve(code)));
+}
 
 describe('Phase 11: Real-Time WebSocket Architecture', () => {
   let mongoServer;
@@ -52,17 +69,21 @@ describe('Phase 11: Real-Time WebSocket Architecture', () => {
     tokenB = (await request(app).post('/api/auth/login').send({ identifier: 'wsb@example.com', password: 'StrongPass123!', role: ROLES.USER })).body.data.token;
   });
 
-  test('rejects unauthenticated sockets and isolates group broadcasts with deduplication', async () => {
+  test('rejects URL and missing-message authentication and isolates group broadcasts', async () => {
+    const queryTokenSocket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(tokenA)}`);
+    expect(await waitForSocketClose(queryTokenSocket)).toBe(4001);
+
     const unauthClose = await new Promise((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      ws.once('open', () => ws.send('{}'));
       ws.on('close', (code) => resolve(code));
     });
     expect(unauthClose).toBe(4001);
 
     const messagesA = [];
     const messagesB = [];
-    const wsA = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(tokenA)}`);
-    const wsB = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(tokenB)}`);
+    const wsA = connectAuthenticatedSocket(port, tokenA);
+    const wsB = connectAuthenticatedSocket(port, tokenB);
 
     await Promise.all([
       new Promise((resolve) => wsA.on('message', (raw) => {
@@ -99,6 +120,62 @@ describe('Phase 11: Real-Time WebSocket Architecture', () => {
 
     wsA.close();
     wsB.close();
+  });
+
+  test('password reset closes existing sockets and rejects reconnect with a revoked token', async () => {
+    const ws = connectAuthenticatedSocket(port, tokenA);
+    await new Promise((resolve) => ws.once('message', resolve));
+    const closePromise = waitForSocketClose(ws);
+
+    await PasswordResetToken.create({
+      userId: (await User.findOne({ username: 'wsa' }))._id,
+      email: 'wsa@example.com',
+      tokenHash: crypto.createHash('sha256').update('wsa@example.com:654321').digest('hex'),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    await authService.resetPassword({
+      email: 'wsa@example.com',
+      otp: '654321',
+      newPassword: 'NewStrongPass123!',
+    });
+
+    expect(await closePromise).toBe(4003);
+    const staleReconnect = connectAuthenticatedSocket(port, tokenA);
+    expect(await waitForSocketClose(staleReconnect)).toBe(4003);
+  });
+
+  test('device session revocation rejects stale reconnects and closes active sockets', async () => {
+    const user = await User.findOne({ username: 'wsa' });
+    const revokedDeviceId = 'ws-device-revoked';
+    await Device.create({
+      deviceId: revokedDeviceId,
+      sessionRevokedBefore: new Date(),
+    });
+    const staleDeviceToken = generateToken({
+      sub: String(user._id),
+      tokenVersion: user.tokenVersion,
+      deviceId: revokedDeviceId,
+      deviceIssuedAtMs: Date.now() - 60000,
+    });
+
+    const staleSocket = connectAuthenticatedSocket(port, staleDeviceToken);
+    expect(await waitForSocketClose(staleSocket)).toBe(4003);
+
+    const activeDeviceId = 'ws-device-active';
+    await Device.create({ deviceId: activeDeviceId });
+    const activeDeviceToken = generateToken({
+      sub: String(user._id),
+      tokenVersion: user.tokenVersion,
+      deviceId: activeDeviceId,
+      deviceIssuedAtMs: Date.now(),
+    });
+    const activeSocket = connectAuthenticatedSocket(port, activeDeviceToken);
+    await new Promise((resolve) => activeSocket.once('message', resolve));
+    const closePromise = waitForSocketClose(activeSocket);
+
+    expect(wsHub.disconnectDeviceClients(activeDeviceId)).toBe(1);
+    expect(await closePromise).toBe(4003);
   });
 });
 

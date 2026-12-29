@@ -25,8 +25,31 @@ function registerHandler(type, handlerFn) {
  * `runAt`, the job is still sitting in MongoDB and will run on the next
  * poll after boot.
  */
-async function scheduleJob(type, payload, runAt) {
-  return ScheduledJob.create({ type, payload, runAt, status: ScheduledJob.JOB_STATUS.PENDING });
+async function scheduleJob(type, payload, runAt, jobKey = null) {
+  if (!jobKey) {
+    return ScheduledJob.create({type, payload, runAt, status: ScheduledJob.JOB_STATUS.PENDING});
+  }
+  try {
+    const existing = await ScheduledJob.findOne({jobKey});
+    if (existing) {
+      if ([ScheduledJob.JOB_STATUS.FAILED, ScheduledJob.JOB_STATUS.CANCELLED].includes(existing.status)) {
+        return ScheduledJob.findOneAndUpdate(
+          {_id: existing._id, status: existing.status},
+          {$set: {type, payload, runAt, status: ScheduledJob.JOB_STATUS.PENDING, attempts: 0, lastError: null}},
+          {returnDocument: 'after'},
+        );
+      }
+      return existing;
+    }
+    return await ScheduledJob.findOneAndUpdate(
+      {jobKey},
+      {$setOnInsert: {type, payload, runAt, jobKey, status: ScheduledJob.JOB_STATUS.PENDING}},
+      {upsert: true, returnDocument: 'after'},
+    );
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    return ScheduledJob.findOne({jobKey});
+  }
 }
 
 /**
