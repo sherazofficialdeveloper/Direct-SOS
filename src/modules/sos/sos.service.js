@@ -822,8 +822,8 @@ async function reportMedia(id, reqUser, componentName, payload) {
   if (![SOS_STATUS.PENDING, SOS_STATUS.ACTIVE].includes(sos.status)) {
     throw ApiError.conflict('Media can only be reported while the SOS is pending or active');
   }
-  if (sos.incidentType === SOS_TYPES.ASSISTANT && ['frontImage', 'backImage'].includes(componentName)) {
-    throw ApiError.badRequest('Assistant SOS does not capture or upload camera images');
+  if (sos.incidentType === SOS_TYPES.ASSISTANT && ['frontImage', 'backImage', 'audio'].includes(componentName)) {
+    throw ApiError.badRequest('Assistant SOS does not capture or upload camera images or audio');
   }
 
   const status = [COMPONENT_STATUS.FAILED, COMPONENT_STATUS.UNSUPPORTED, COMPONENT_STATUS.SKIPPED].includes(payload.status)
@@ -869,8 +869,8 @@ async function uploadMedia(id, reqUser, componentName, file) {
   if (![SOS_STATUS.PENDING, SOS_STATUS.ACTIVE].includes(sos.status)) {
     throw ApiError.conflict('Media can only be uploaded while the SOS is pending or active');
   }
-  if (sos.incidentType === SOS_TYPES.ASSISTANT && ['frontImage', 'backImage'].includes(componentName)) {
-    throw ApiError.badRequest('Assistant SOS does not capture or upload camera images');
+  if (sos.incidentType === SOS_TYPES.ASSISTANT && ['frontImage', 'backImage', 'audio'].includes(componentName)) {
+    throw ApiError.badRequest('Assistant SOS does not capture or upload camera images or audio');
   }
 
   try {

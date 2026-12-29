@@ -3,6 +3,7 @@ const User = require('../users/user.model');
 const ApiError = require('../../utils/ApiError');
 const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization } = require('../../utils/tenantScope');
 const { COLLECTION_TYPES } = require('../../constants/sosConstants');
+const { ROLES } = require('../../constants/roles');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 const escapeRegex = require('../../utils/escapeRegex');
 
@@ -56,6 +57,17 @@ async function listCollections(query = {}, reqUser = null) {
   if (query.type) filter.type = query.type;
   if (query.search) filter.name = { $regex: escapeRegex(query.search), $options: 'i' };
 
+  if (reqUser?.role === ROLES.PEOPLE_LEADER) {
+    const leader = await User.findById(reqUser.id).select('collectionId groupMemberships').lean();
+    const leaderGroupIds = new Set();
+    if (leader?.collectionId) leaderGroupIds.add(String(leader.collectionId));
+    for (const m of leader?.groupMemberships || []) {
+      const cid = m?.collectionId?._id || m?.collectionId;
+      if (cid) leaderGroupIds.add(String(cid));
+    }
+    filter._id = { $in: Array.from(leaderGroupIds) };
+  }
+
   const [items, total] = await Promise.all([
     Collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
     Collection.countDocuments(filter),
@@ -76,6 +88,21 @@ async function getCollectionById(id, reqUser = null) {
   const collection = await Collection.findById(id);
   if (!collection) {
     throw ApiError.notFound('Collection not found');
+  }
+  if (reqUser) {
+    assertSameOrganization(reqUser, collection.organizationId);
+    if (reqUser.role === ROLES.PEOPLE_LEADER) {
+      const leader = await User.findById(reqUser.id).select('collectionId groupMemberships').lean();
+      const leaderGroupIds = new Set();
+      if (leader?.collectionId) leaderGroupIds.add(String(leader.collectionId));
+      for (const m of leader?.groupMemberships || []) {
+        const cid = m?.collectionId?._id || m?.collectionId;
+        if (cid) leaderGroupIds.add(String(cid));
+      }
+      if (!leaderGroupIds.has(String(collection._id))) {
+        throw ApiError.forbidden('You do not have permission to access this group');
+      }
+    }
   }
   if (reqUser) {
     assertSameOrganization(reqUser, collection.organizationId);

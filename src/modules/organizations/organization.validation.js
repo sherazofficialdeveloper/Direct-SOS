@@ -31,6 +31,7 @@ const createOrganizationValidation = [
   body('timezone').optional({ values: 'falsy' }).custom(isValidIanaTimeZone).withMessage('Invalid IANA timezone'),
   body('features.videoCalling.enabled').optional().isBoolean(),
   body('features.locationTracking.enabled').optional().isBoolean(),
+  body('features.consentManagement.enabled').optional().isBoolean(),
 ];
 
 const updateOrganizationValidation = [
@@ -58,8 +59,10 @@ const updateOrganizationFeaturesValidation = [
   ...orgIdParamValidation,
   body('videoCalling').optional().isBoolean(),
   body('locationTracking').optional().isBoolean(),
+  body('consentManagement').optional().isBoolean(),
   body('features.videoCalling.enabled').optional().isBoolean(),
   body('features.locationTracking.enabled').optional().isBoolean(),
+  body('features.consentManagement.enabled').optional().isBoolean(),
 ];
 
 const bulkUpdateOrganizationFeaturesValidation = [
@@ -67,6 +70,7 @@ const bulkUpdateOrganizationFeaturesValidation = [
   body('organizationId').optional({ values: 'falsy' }).isMongoId().withMessage('Invalid organizationId'),
   body('videoCalling').optional().isBoolean(),
   body('locationTracking').optional().isBoolean(),
+  body('consentManagement').optional().isBoolean(),
 ];
 
 module.exports = {

@@ -60,6 +60,7 @@ async function getOrganizationFeatures(organizationId) {
     return {
       videoCalling: false,
       locationTracking: true,
+      consentManagement: false,
     };
   }
   const org = await Organization.findById(organizationId).select('status features').lean();
@@ -72,6 +73,7 @@ async function getOrganizationFeatures(organizationId) {
   return {
     videoCalling: Boolean(org.features?.videoCalling?.enabled),
     locationTracking: org.features?.locationTracking?.enabled !== false,
+    consentManagement: Boolean(org.features?.consentManagement?.enabled),
   };
 }
 

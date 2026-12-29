@@ -11,7 +11,7 @@ const storageProvider = require('../../services/storage/storage.provider');
 const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
 const { USER_STATUS } = require('../../constants/sosConstants');
-const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization } = require('../../utils/tenantScope');
+const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization, assertOrganizationFeature } = require('../../utils/tenantScope');
 
 const MAX_SIGNATURE_BYTES = 256 * 1024;
 
@@ -141,6 +141,20 @@ async function getApplicableAgreements(organizationId = null) {
 }
 
 async function getUserConsentStatus(userId, organizationId = null) {
+  if (organizationId) {
+    const org = await Organization.findById(organizationId).select('features').lean();
+    if (org && org.features?.consentManagement?.enabled !== true) {
+      return {
+        enabled: false,
+        agreements: [],
+        pendingAgreements: [],
+        acceptedRecords: [],
+        hasActiveAppAccessException: false,
+        requiresConsentGate: false,
+        locationTrackingConsented: true,
+      };
+    }
+  }
   const agreements = await getApplicableAgreements(organizationId);
   const mandatoryAgreements = agreements.filter((a) => a.mandatory);
 
@@ -181,6 +195,9 @@ async function acceptConsent({ agreementId, acceptedCheckbox, signatureData }, r
   }
 
   const userOrgId = reqUser.organizationId ? String(reqUser.organizationId) : null;
+  if (userOrgId) {
+    await assertOrganizationFeature(userOrgId, 'consentManagement');
+  }
   if (agreement.organizationId && String(agreement.organizationId) !== userOrgId) {
     throw ApiError.forbidden('This agreement does not belong to your organization');
   }
@@ -295,6 +312,10 @@ async function grantAppAccessException({ userId, reason, agreementKey = 'locatio
   assertLeaderCanManageUser(reqUser, targetUser);
 
   if (targetUser.organizationId) {
+    await assertOrganizationFeature(targetUser.organizationId, 'consentManagement');
+  }
+
+  if (targetUser.organizationId) {
     const org = await Organization.findById(targetUser.organizationId).select('features').lean();
     if (org && org.features?.locationTracking?.enabled === false) {
       throw ApiError.badRequest('Location Tracking is disabled for this organization. Enable Location Tracking before granting an exception.');
@@ -350,6 +371,9 @@ async function revokeAppAccessException(exceptionId, reason = '', reqUser) {
   } else {
     assertSameOrganization(reqUser, exception.organizationId);
   }
+  if (targetUser?.organizationId || exception.organizationId) {
+    await assertOrganizationFeature(targetUser?.organizationId || exception.organizationId, 'consentManagement');
+  }
 
   if (exception.status === EXCEPTION_STATUS.REVOKED) {
     return exception;
@@ -381,6 +405,9 @@ async function revokeAppAccessException(exceptionId, reason = '', reqUser) {
 
 async function listConsentManagement(query = {}, reqUser) {
   const orgScope = resolveTenantScope(reqUser, query.organizationId);
+  if (orgScope && orgScope !== 'ALL') {
+    await assertOrganizationFeature(orgScope, 'consentManagement');
+  }
   const orgFilter = buildOrganizationFilter(orgScope);
   const agreementKey = String(query.agreementKey || 'location_tracking').trim().toLowerCase();
 

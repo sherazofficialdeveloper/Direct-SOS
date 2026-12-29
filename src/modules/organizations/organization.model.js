@@ -61,6 +61,9 @@ const organizationSchema = new Schema(
       locationTracking: {
         enabled: { type: Boolean, default: true },
       },
+      consentManagement: {
+        enabled: { type: Boolean, default: false },
+      },
     },
     createdBy: {
       type: Schema.Types.ObjectId,

@@ -15,15 +15,14 @@ const collectionController = require('./collection.controller');
 
 const router = express.Router();
 
-// Every route in this module is Admin-only.
-router.use(authenticate, authorize(ROLES.ADMIN));
+router.use(authenticate);
 
-router.post('/', createCollectionValidation, validateRequest, collectionController.createCollection);
-router.get('/', listCollectionsValidation, validateRequest, collectionController.listCollections);
-router.get('/:id', collectionIdParamValidation, validateRequest, collectionController.getCollection);
-router.patch('/:id', updateCollectionValidation, validateRequest, collectionController.updateCollection);
-router.delete('/:id', collectionIdParamValidation, validateRequest, collectionController.deleteCollection);
-router.get('/:id/users', listCollectionUsersValidation, validateRequest, collectionController.listCollectionUsers);
-router.delete('/:id/users/:userId', removeCollectionUserValidation, validateRequest, collectionController.removeCollectionUser);
+router.post('/', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), createCollectionValidation, validateRequest, collectionController.createCollection);
+router.get('/', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionsValidation, validateRequest, collectionController.listCollections);
+router.get('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.getCollection);
+router.patch('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), updateCollectionValidation, validateRequest, collectionController.updateCollection);
+router.delete('/:id', authorize(ROLES.ADMIN), collectionIdParamValidation, validateRequest, collectionController.deleteCollection);
+router.get('/:id/users', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionUsersValidation, validateRequest, collectionController.listCollectionUsers);
+router.delete('/:id/users/:userId', authorize(ROLES.ADMIN), removeCollectionUserValidation, validateRequest, collectionController.removeCollectionUser);
 
 module.exports = router;

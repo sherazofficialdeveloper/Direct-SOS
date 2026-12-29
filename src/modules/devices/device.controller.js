@@ -50,7 +50,8 @@ const activateDevice = asyncHandler(async (req, res) => {
 });
 
 const stayDevice = asyncHandler(async (req, res) => {
-  const device = await deviceService.markDeviceStay(req.params.id, req.user);
+  const targetUserId = req.body?.userId || req.query?.userId || null;
+  const device = await deviceService.markDeviceStay(req.params.id, req.user, targetUserId);
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
     message: 'Device kept authorized (Stay)',

@@ -78,7 +78,7 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'WP2 Alpha', code: 'WP2A' })
+        .send({ name: 'WP2 Alpha', code: 'WP2A', features: { consentManagement: { enabled: true } } })
     ).body.data.organization;
 
     orgB = (
@@ -315,6 +315,49 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
     expect(adminManage.status).toBe(200);
     expect(adminManage.body.data.pending.some((u) => u.username === 'wp2usera')).toBe(true);
     expect(adminManage.body.data.auditHistory.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('rejects Consent Management API access when organization consentManagement feature is disabled and allows after Super Admin enables it', async () => {
+    const passwordHash = await bcrypt.hash('StrongPass123!', 10);
+    await User.create({
+      username: 'wp2leaderb_gate',
+      email: 'wp2leaderb_gate@example.com',
+      mobileNumber: '+61400003099',
+      passwordHash,
+      role: ROLES.PEOPLE_LEADER,
+      organizationId: orgB.id,
+      status: USER_STATUS.ACTIVE,
+    });
+
+    const leaderBToken = (
+      await request(app).post('/api/auth/login').send({
+        identifier: 'wp2leaderb_gate@example.com',
+        password: 'StrongPass123!',
+        role: ROLES.PEOPLE_LEADER,
+        organizationScope: orgB.code,
+      })
+    ).body.data.token;
+
+    const disabledLeaderRes = await request(app)
+      .get('/api/consents/manage')
+      .set('Authorization', `Bearer ${leaderBToken}`);
+    expect(disabledLeaderRes.status).toBe(403);
+
+    const disabledAdminRes = await request(app)
+      .get(`/api/consents/manage?organizationId=${orgB.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(disabledAdminRes.status).toBe(403);
+
+    const enableRes = await request(app)
+      .patch(`/api/organizations/${orgB.id}/features`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ consentManagement: true });
+    expect(enableRes.status).toBe(200);
+
+    const enabledLeaderRes = await request(app)
+      .get('/api/consents/manage')
+      .set('Authorization', `Bearer ${leaderBToken}`);
+    expect(enabledLeaderRes.status).toBe(200);
   });
 });
 

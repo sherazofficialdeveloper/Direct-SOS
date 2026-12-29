@@ -408,47 +408,54 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
   return device;
 }
 
-async function markDeviceStay(id, actor) {
+async function markDeviceStay(id, actor, targetUserId = null) {
   const device = await Device.findById(id);
   if (!device) {
     throw ApiError.notFound('Device not found');
   }
   const now = new Date();
+  const resolvedUserId = targetUserId || device.lastUserId;
+  if (!resolvedUserId) {
+    throw ApiError.badRequest('No user account associated with this device');
+  }
+  const assoc = Array.isArray(device.associatedUsers)
+    ? device.associatedUsers.find((a) => String(a.userId) === String(resolvedUserId))
+    : null;
+  if (!assoc) {
+    throw ApiError.notFound('Account association not found on this device');
+  }
   device.status = DEVICE_STATUS.ACTIVE;
   device.reactivatedAt = now;
   device.reactivatedBy = actor._id || actor.id;
   device.lastActivityAt = now;
-  if (device.lastUserId && Array.isArray(device.associatedUsers)) {
-    const assoc = device.associatedUsers.find((a) => String(a.userId) === String(device.lastUserId));
-    if (assoc) assoc.stayConfirmed = true;
-  }
+  assoc.stayConfirmed = true;
   await device.save();
 
   await DeviceLoginEvent.create({
     deviceRef: device._id,
     deviceId: device.deviceId,
     eventType: DEVICE_EVENT_TYPES.DEVICE_STAY_CONFIRMED,
-    userId: device.lastUserId || null,
-    userName: device.lastUserName || '',
-    userEmail: device.lastUserEmail || '',
-    organizationId: device.organizationId,
+    userId: assoc.userId || resolvedUserId,
+    userName: assoc.userName || device.lastUserName || '',
+    userEmail: assoc.userEmail || device.lastUserEmail || '',
+    organizationId: assoc.organizationId || device.organizationId,
     actorId: actor._id || actor.id,
     actorName: actor.username || '',
-    metadata: { stayConfirmed: true },
+    metadata: { stayConfirmed: true, targetUserId: String(resolvedUserId) },
     occurredAt: now,
   });
 
   await auditService.recordAuditEvent({
     actorId: actor._id || actor.id,
     actorRole: actor.role || ROLES.ADMIN,
-    organizationId: device.organizationId || null,
+    organizationId: assoc.organizationId || device.organizationId || null,
     action: 'device.stay_confirmed',
     targetResource: 'Device',
     targetId: device._id,
     outcome: 'success',
     metadata: {
       deviceId: device.deviceId,
-      userId: device.lastUserId ? String(device.lastUserId) : null,
+      userId: String(resolvedUserId),
       stayConfirmed: true,
     },
   });

@@ -237,11 +237,19 @@ describe('Admin Panel User Management & Add Boss Feature', () => {
       });
     expect(createBossRes.status).toBe(403);
 
-    // Try accessing collections admin route
+    // People Leaders can list only their authorized groups within their organization
     const colRes = await request(app)
       .get('/api/collections')
       .set('Authorization', `Bearer ${bossToken}`);
-    expect(colRes.status).toBe(403);
+    expect(colRes.status).toBe(200);
+    const listedIds = (colRes.body.data.collections || []).map((c) => String(c._id || c.id));
+    expect(listedIds).toContain(col._id.toString());
+
+    // People Leaders cannot delete groups
+    const delColRes = await request(app)
+      .delete(`/api/collections/${col._id}`)
+      .set('Authorization', `Bearer ${bossToken}`);
+    expect(delColRes.status).toBe(403);
   });
 
   test('5. Removing a user from a group does NOT delete their account', async () => {
