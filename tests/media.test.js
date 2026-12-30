@@ -275,4 +275,37 @@ describe('Media upload (front/back image, audio)', () => {
     const afterDeactivation = await request(app).get(`/api/emergency/${publicToken}/media/frontImage`);
     expect(afterDeactivation.status).toBe(404);
   });
+
+  test('streams Web ReadableStream responses (R2-style stream without .pipe) cleanly for audio retrieval', async () => {
+    const collection = await createCollection();
+    const { token } = await createUserAndLogin({ collectionId: collection._id });
+    const created = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
+    const sosId = created.body.data.sos.id;
+
+    const fakeAudio = Buffer.from('FAKE-M4A-AUDIO-STREAM-BYTES');
+    await request(app)
+      .patch(`/api/sos/${sosId}/media/audio/upload`)
+      .set('Authorization', `Bearer ${token}`)
+      .attach('file', fakeAudio, { filename: 'audio.m4a', contentType: 'audio/mp4' });
+
+    const { ReadableStream } = require('stream/web');
+    const webStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(fakeAudio);
+        controller.close();
+      },
+    });
+    const spy = jest.spyOn(storageProvider, 'readStream').mockResolvedValueOnce(webStream);
+
+    try {
+      const fileRes = await request(app)
+        .get(`/api/sos/${sosId}/media/audio/file`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(fileRes.status).toBe(200);
+      expect(fileRes.headers['accept-ranges']).toBe('bytes');
+      expect(Buffer.compare(fileRes.body, fakeAudio)).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

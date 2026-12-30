@@ -1,3 +1,4 @@
+const { Readable } = require('stream');
 const sosService = require('./sos.service');
 const { buildEmergencyLink } = require('./emergencyLink.service');
 const asyncHandler = require('../../utils/asyncHandler');
@@ -139,16 +140,31 @@ const getMediaFile = asyncHandler(async (req, res) => {
   const { stream, mimeType } = await sosService.getMediaFileStream(req.params.id, user, req.params.component);
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  
-  // Handle both Node.js streams (local) and web streams (R2)
+  res.setHeader('Accept-Ranges', 'bytes');
+
+  let nodeStream = null;
   if (stream && typeof stream.pipe === 'function') {
-    // Node.js Readable stream (local storage)
-    stream.on('error', () => res.status(httpStatus.INTERNAL_SERVER_ERROR).end());
-    stream.pipe(res);
+    nodeStream = stream;
+  } else if (stream && typeof stream.getReader === 'function' && typeof Readable.fromWeb === 'function') {
+    nodeStream = Readable.fromWeb(stream);
   } else if (stream && typeof stream[Symbol.asyncIterator] === 'function') {
-    // AWS SDK ReadableStream (R2 storage)
-    stream.on('error', () => res.status(httpStatus.INTERNAL_SERVER_ERROR).end());
-    stream.pipe(res);
+    nodeStream = Readable.from(stream);
+  }
+
+  if (nodeStream) {
+    nodeStream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(httpStatus.INTERNAL_SERVER_ERROR).end();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    res.on('close', () => {
+      if (!res.writableEnded && typeof nodeStream.destroy === 'function') {
+        nodeStream.destroy();
+      }
+    });
+    nodeStream.pipe(res);
   } else {
     res.status(httpStatus.INTERNAL_SERVER_ERROR).end();
   }

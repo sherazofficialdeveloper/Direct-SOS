@@ -452,13 +452,26 @@ async function updateOrganizationFeatures(id, payload, reqUser) {
         ? Boolean(payload.features.consentManagement.enabled)
         : undefined;
 
-  if (nextVideo === undefined && nextLocation === undefined && nextConsent === undefined) {
-    throw ApiError.badRequest('Specify at least one organization feature toggle (videoCalling, locationTracking, or consentManagement)');
+  const nextSosLiveLocation =
+    payload.sosLiveLocation !== undefined
+      ? Boolean(payload.sosLiveLocation)
+      : payload.features?.sosLiveLocation?.enabled !== undefined
+        ? Boolean(payload.features.sosLiveLocation.enabled)
+        : undefined;
+
+  if (
+    nextVideo === undefined &&
+    nextLocation === undefined &&
+    nextConsent === undefined &&
+    nextSosLiveLocation === undefined
+  ) {
+    throw ApiError.badRequest('Specify at least one organization feature toggle (videoCalling, locationTracking, sosLiveLocation, or consentManagement)');
   }
 
   const oldValues = {
     videoCalling: Boolean(org.features?.videoCalling?.enabled),
     locationTracking: org.features?.locationTracking?.enabled !== false,
+    sosLiveLocation: org.features?.sosLiveLocation?.enabled !== false,
     consentManagement: Boolean(org.features?.consentManagement?.enabled),
   };
 
@@ -467,6 +480,9 @@ async function updateOrganizationFeatures(id, payload, reqUser) {
   }
   if (nextLocation !== undefined) {
     org.features.locationTracking = { enabled: nextLocation };
+  }
+  if (nextSosLiveLocation !== undefined) {
+    org.features.sosLiveLocation = { enabled: nextSosLiveLocation };
   }
   if (nextConsent !== undefined) {
     org.features.consentManagement = { enabled: nextConsent };
@@ -477,6 +493,7 @@ async function updateOrganizationFeatures(id, payload, reqUser) {
   const newValues = {
     videoCalling: Boolean(org.features?.videoCalling?.enabled),
     locationTracking: org.features?.locationTracking?.enabled !== false,
+    sosLiveLocation: org.features?.sosLiveLocation?.enabled !== false,
     consentManagement: Boolean(org.features?.consentManagement?.enabled),
   };
 
@@ -550,9 +567,15 @@ async function bulkUpdateOrganizationFeatures(payload = {}, reqUser) {
 
   const nextVideo = payload.videoCalling !== undefined ? Boolean(payload.videoCalling) : undefined;
   const nextLocation = payload.locationTracking !== undefined ? Boolean(payload.locationTracking) : undefined;
+  const nextSosLiveLocation = payload.sosLiveLocation !== undefined ? Boolean(payload.sosLiveLocation) : undefined;
   const nextConsent = payload.consentManagement !== undefined ? Boolean(payload.consentManagement) : undefined;
-  if (nextVideo === undefined && nextLocation === undefined && nextConsent === undefined) {
-    throw ApiError.badRequest('Specify at least one organization feature toggle (videoCalling, locationTracking, or consentManagement)');
+  if (
+    nextVideo === undefined &&
+    nextLocation === undefined &&
+    nextSosLiveLocation === undefined &&
+    nextConsent === undefined
+  ) {
+    throw ApiError.badRequest('Specify at least one organization feature toggle (videoCalling, locationTracking, sosLiveLocation, or consentManagement)');
   }
 
   const allOrganizations = Boolean(payload.allOrganizations);
@@ -572,6 +595,7 @@ async function bulkUpdateOrganizationFeatures(payload = {}, reqUser) {
   const updateFields = { updatedBy: reqUser._id };
   if (nextVideo !== undefined) updateFields['features.videoCalling.enabled'] = nextVideo;
   if (nextLocation !== undefined) updateFields['features.locationTracking.enabled'] = nextLocation;
+  if (nextSosLiveLocation !== undefined) updateFields['features.sosLiveLocation.enabled'] = nextSosLiveLocation;
   if (nextConsent !== undefined) updateFields['features.consentManagement.enabled'] = nextConsent;
 
   await Organization.updateMany(targetFilter, { $set: updateFields });

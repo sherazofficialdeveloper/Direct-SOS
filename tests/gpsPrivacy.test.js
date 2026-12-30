@@ -85,7 +85,7 @@ describe('GPS Privacy & Data Minimization Enforcement', () => {
     const proxRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userToken}`)
-      .send({ latitude: -37.81361, longitude: 144.96311 });
+      .send({ latitude: -37.81361, longitude: 144.96311, accuracy: 10, capturedAt: new Date().toISOString() });
 
     expect(proxRes.status).toBe(200);
     expect(proxRes.body.data.triggeredAlerts).toHaveLength(1);

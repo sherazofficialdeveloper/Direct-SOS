@@ -273,5 +273,48 @@ describe('Phase D WP1: 5-Minute Location Tracking Cap & Org Activation Notificat
     expect(enableWithPushFail.status).toBe(200);
     expect(enableWithPushFail.body.data.organization.features.locationTracking.enabled).toBe(true);
   });
+
+  test('normal locationTracking=false does not block SOS live location; sosLiveLocation=false blocks it; startLiveLocation is idempotent', async () => {
+    const disableNormal = await request(app)
+      .patch(`/api/organizations/${orgA.id}/features`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ locationTracking: false });
+    expect(disableNormal.status).toBe(200);
+
+    const sosRes = await request(app)
+      .post('/api/sos')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({ idempotencyKey: 'wp1-sos-separate-policy' });
+    const sosId = sosRes.body.data.sos.id;
+
+    // SOS live location still starts when normal locationTracking is disabled
+    const start1 = await request(app)
+      .post(`/api/sos/${sosId}/live-location/start`)
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(start1.status).toBe(200);
+    expect(start1.body.data.sos.liveLocation.status).toBe('active');
+    const firstStartedAt = start1.body.data.sos.liveLocation.startedAt;
+
+    // Idempotent second start returns existing active session instead of 409
+    const start2 = await request(app)
+      .post(`/api/sos/${sosId}/live-location/start`)
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(start2.status).toBe(200);
+    expect(start2.body.data.sos.liveLocation.startedAt).toBe(firstStartedAt);
+
+    // Explicitly disabling sosLiveLocation blocks SOS live location
+    const disableSosLive = await request(app)
+      .patch(`/api/organizations/${orgA.id}/features`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sosLiveLocation: false });
+    expect(disableSosLive.status).toBe(200);
+
+    const pingBlocked = await request(app)
+      .post(`/api/sos/${sosId}/live-location/ping`)
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({ latitude: -37.8136, longitude: 144.9631 });
+    expect(pingBlocked.status).toBe(403);
+    expect(pingBlocked.body.message).toMatch(/SOS Live Location is disabled/i);
+  });
 });
 

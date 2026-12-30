@@ -29,6 +29,7 @@ const createOrganizationValidation = [
     .withMessage('A valid organization IANA timezone is required'),
   body('features.videoCalling.enabled').optional().isBoolean(),
   body('features.locationTracking.enabled').optional().isBoolean(),
+  body('features.sosLiveLocation.enabled').optional().isBoolean(),
   body('features.consentManagement.enabled').optional().isBoolean(),
 ];
 
@@ -63,9 +64,11 @@ const updateOrganizationFeaturesValidation = [
   ...orgIdParamValidation,
   body('videoCalling').optional().isBoolean(),
   body('locationTracking').optional().isBoolean(),
+  body('sosLiveLocation').optional().isBoolean(),
   body('consentManagement').optional().isBoolean(),
   body('features.videoCalling.enabled').optional().isBoolean(),
   body('features.locationTracking.enabled').optional().isBoolean(),
+  body('features.sosLiveLocation.enabled').optional().isBoolean(),
   body('features.consentManagement.enabled').optional().isBoolean(),
 ];
 
@@ -74,6 +77,7 @@ const bulkUpdateOrganizationFeaturesValidation = [
   body('organizationId').optional({ values: 'falsy' }).isMongoId().withMessage('Invalid organizationId'),
   body('videoCalling').optional().isBoolean(),
   body('locationTracking').optional().isBoolean(),
+  body('sosLiveLocation').optional().isBoolean(),
   body('consentManagement').optional().isBoolean(),
 ];
 

@@ -350,7 +350,7 @@ describe('Location Tracking, SOS Live Tracking (3h), Check-In/Out & Yellow Code 
     const enter1 = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userAToken}`)
-      .send({ latitude: -37.81361, longitude: 144.96311 });
+      .send({ latitude: -37.81361, longitude: 144.96311, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(enter1.status).toBe(200);
     expect(enter1.body.data.triggeredAlerts).toHaveLength(1);
 
@@ -358,7 +358,7 @@ describe('Location Tracking, SOS Live Tracking (3h), Check-In/Out & Yellow Code 
     const enter2 = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userAToken}`)
-      .send({ latitude: -37.81362, longitude: 144.96312 });
+      .send({ latitude: -37.81362, longitude: 144.96312, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(enter2.status).toBe(200);
     expect(enter2.body.data.triggeredAlerts).toHaveLength(0);
 
@@ -366,7 +366,7 @@ describe('Location Tracking, SOS Live Tracking (3h), Check-In/Out & Yellow Code 
     const exitRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userAToken}`)
-      .send({ latitude: -37.82, longitude: 144.98 });
+      .send({ latitude: -37.82, longitude: 144.98, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(exitRes.status).toBe(200);
 
     const events = await YellowCodeGeofenceEvent.find({ yellowCodeId: hazard._id }).sort({ occurredAt: 1 }).lean();

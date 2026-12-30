@@ -940,14 +940,15 @@ async function uploadMedia(id, reqUser, componentName, file) {
 }
 async function startLiveLocation(id, reqUser) {
   const sos = await getOwnedSosOrThrow(id, reqUser, 'You do not have permission to start live location for this SOS');
-  await assertOrganizationFeature(sos.organizationId, 'locationTracking');
+  await assertOrganizationFeature(sos.organizationId, 'sosLiveLocation');
   await consentService.assertLocationTrackingConsent(sos.userId, sos.organizationId);
 
   if (sos.status !== SOS_STATUS.ACTIVE) {
     throw ApiError.conflict('Live location can only be started for an active SOS');
   }
+  await enforceLiveLocationExpiry(sos);
   if (sos.liveLocation.status === LIVE_LOCATION_STATUS.ACTIVE) {
-    throw ApiError.conflict('Live location is already active for this SOS');
+    return sos;
   }
 
   const now = new Date();
@@ -978,7 +979,7 @@ async function startLiveLocation(id, reqUser) {
 /** Owner only. */
 async function pingLiveLocation(id, reqUser, { latitude, longitude, accuracy, capturedAt, source }) {
   const sos = await getOwnedSosOrThrow(id, reqUser, 'You do not have permission to update this SOS live location');
-  await assertOrganizationFeature(sos.organizationId, 'locationTracking');
+  await assertOrganizationFeature(sos.organizationId, 'sosLiveLocation');
   await consentService.assertLocationTrackingConsent(sos.userId, sos.organizationId);
   await enforceLiveLocationExpiry(sos);
 
@@ -1187,6 +1188,8 @@ async function getLiveLocation(id, reqUser, query = {}) {
   ]);
 
   return {
+    sosStatus: sos.status,
+    location: sos.location || null,
     liveLocation: sos.liveLocation,
     pings,
     meta: buildPaginationMeta({ page, limit, total }),
