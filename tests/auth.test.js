@@ -264,6 +264,7 @@ describe('GET /api/auth/me', () => {
         identifier: 'superadmin_enforix',
         password: 'Passw0rd!',
         role: ROLES.ADMIN,
+        organizationId: enforixOrg._id.toString(),
         organizationCode: 'ENFORIX',
       });
 

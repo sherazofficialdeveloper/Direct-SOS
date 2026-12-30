@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { randomUUID } = require('crypto');
 const { YELLOW_CODE_EVENT_TTL_SECONDS } = require('../../constants/retention');
 
 const { Schema } = mongoose;
@@ -11,6 +12,8 @@ const GEOFENCE_EVENT_TYPES = Object.freeze({
 const GEOFENCE_NOTIFICATION_STATUS = Object.freeze({
   SENT: 'sent',
   DISPLAYED: 'displayed',
+  PENDING: 'pending',
+  SUPPRESSED_CREATOR_INITIAL: 'suppressed_creator_initial',
   SUPPRESSED_DUPLICATE: 'suppressed_duplicate',
   FAILED: 'failed',
 });
@@ -21,6 +24,7 @@ const GEOFENCE_NOTIFICATION_STATUS = Object.freeze({
  */
 const yellowCodeGeofenceEventSchema = new Schema(
   {
+    eventId: { type: String, default: randomUUID },
     yellowCodeId: { type: Schema.Types.ObjectId, ref: 'YellowCode', required: true },
     collectionId: { type: Schema.Types.ObjectId, ref: 'Collection', default: null },
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', default: null },
@@ -59,6 +63,7 @@ const yellowCodeGeofenceEventSchema = new Schema(
 );
 
 yellowCodeGeofenceEventSchema.index({ yellowCodeId: 1, userId: 1, occurredAt: -1 });
+yellowCodeGeofenceEventSchema.index({ eventId: 1 }, { unique: true, sparse: true });
 yellowCodeGeofenceEventSchema.index({ organizationId: 1, occurredAt: -1 });
 yellowCodeGeofenceEventSchema.index({ collectionId: 1, occurredAt: -1 });
 yellowCodeGeofenceEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: YELLOW_CODE_EVENT_TTL_SECONDS });

@@ -9,8 +9,10 @@ const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization } = require('../../utils/tenantScope');
+const wsHub = require('../../services/realtime/wsHub');
 
 const GEOFENCE_RADIUS_METERS = 50;
+const MAX_GEOFENCE_ACCURACY_METERS = 100;
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
@@ -43,6 +45,27 @@ async function createYellowCode(reqUser, body = {}) {
     throw ApiError.badRequest(`riskLevel must be one of: ${Object.values(YELLOW_RISK_LEVELS).join(', ')}`);
   }
 
+  const creatorLatitude = Number(body.creatorLatitude);
+  const creatorLongitude = Number(body.creatorLongitude);
+  const creatorAccuracy = Number(body.creatorAccuracy);
+  const creatorLocationCapturedAt = new Date(body.creatorLocationCapturedAt);
+  const hasFreshCreatorLocation =
+    Number.isFinite(creatorLatitude) &&
+    creatorLatitude >= -90 &&
+    creatorLatitude <= 90 &&
+    Number.isFinite(creatorLongitude) &&
+    creatorLongitude >= -180 &&
+    creatorLongitude <= 180 &&
+    !(creatorLatitude === 0 && creatorLongitude === 0) &&
+    Number.isFinite(creatorAccuracy) &&
+    creatorAccuracy >= 0 &&
+    creatorAccuracy <= MAX_GEOFENCE_ACCURACY_METERS &&
+    !Number.isNaN(creatorLocationCapturedAt.getTime()) &&
+    Date.now() - creatorLocationCapturedAt.getTime() <= 30_000 &&
+    creatorLocationCapturedAt.getTime() <= Date.now() + 5_000;
+  const creatorInitialInside = hasFreshCreatorLocation &&
+    haversineMeters(lat, lng, creatorLatitude, creatorLongitude) <= GEOFENCE_RADIUS_METERS;
+
   const user = await User.findById(reqUser.id).select('collectionId organizationId groupMemberships');
   const primaryCollectionId =
     user?.collectionId ||
@@ -58,8 +81,27 @@ async function createYellowCode(reqUser, body = {}) {
     address: String(body.address || '').trim(),
     latitude: lat,
     longitude: lng,
+    creatorInitialInside,
     status: YELLOW_STATUS.ACTIVE,
   });
+
+  if (primaryCollectionId && user?.organizationId) {
+    const members = await User.find({
+      organizationId: user.organizationId,
+      deletedAt: null,
+      status: 'active',
+      $or: [
+        { collectionId: primaryCollectionId },
+        { groupMemberships: { $elemMatch: { collectionId: primaryCollectionId } } },
+      ],
+    }).select('_id').lean();
+    wsHub.broadcastEvent({
+      eventType: 'yellow_code.created',
+      eventId: `yellow_code.created:${created._id}`,
+      targetUserIds: members.map((member) => member._id),
+      payload: { yellowCodeId: String(created._id) },
+    });
+  }
 
   // Notify authorized People Leaders in the organization/group (non-blocking)
   if (user?.organizationId) {
@@ -98,11 +140,30 @@ async function createYellowCode(reqUser, body = {}) {
   return created;
 }
 
-async function checkProximity(reqUser, { latitude, longitude }) {
+async function checkProximity(reqUser, { latitude, longitude, accuracy, capturedAt, foreground = false }) {
   const lat = Number(latitude);
   const lng = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
     throw ApiError.badRequest('Valid latitude and longitude are required');
+  }
+  const normalizedAccuracy = Number(accuracy);
+  const locationTime = new Date(capturedAt);
+  if (!Number.isFinite(normalizedAccuracy) || normalizedAccuracy < 0) {
+    throw ApiError.badRequest('A valid location accuracy is required');
+  }
+  if (Number.isNaN(locationTime.getTime())) {
+    throw ApiError.badRequest('A valid capturedAt timestamp is required');
+  }
+  if (
+    normalizedAccuracy > MAX_GEOFENCE_ACCURACY_METERS ||
+    Date.now() - locationTime.getTime() > 30_000 ||
+    locationTime.getTime() > Date.now() + 5_000
+  ) {
+    return {
+      radiusMeters: GEOFENCE_RADIUS_METERS,
+      triggeredAlerts: [],
+      skippedReason: normalizedAccuracy > MAX_GEOFENCE_ACCURACY_METERS ? 'low_accuracy' : 'stale_location',
+    };
   }
 
   const user = await User.findById(reqUser.id).select('collectionId groupMemberships pushTokens organizationId');
@@ -115,6 +176,7 @@ async function checkProximity(reqUser, { latitude, longitude }) {
 
   const activeCodes = await YellowCode.find(filter).populate('createdBy', 'username email');
   const triggeredAlerts = [];
+  const suppressedInitialEntries = [];
 
   for (const code of activeCodes) {
     const distance = haversineMeters(lat, lng, code.latitude, code.longitude);
@@ -124,21 +186,41 @@ async function checkProximity(reqUser, { latitude, longitude }) {
     if (distance <= GEOFENCE_RADIUS_METERS) {
       if (!existingTrack || !existingTrack.insideGeofence) {
         const now = new Date();
-        if (existingTrack) {
-          existingTrack.insideGeofence = true;
-          existingTrack.lastNotifiedAt = now;
-          existingTrack.lastDistanceMeters = Math.round(distance);
-        } else {
-          code.geofenceTracks.push({
-            userId: reqUser.id,
-            insideGeofence: true,
-            lastNotifiedAt: now,
-            lastDistanceMeters: Math.round(distance),
-          });
-        }
-        await code.save();
+        const creatorInitialEntry = !existingTrack &&
+          code.creatorInitialInside &&
+          String(code.createdBy?._id || code.createdBy) === String(reqUser.id);
+        const transition = existingTrack
+          ? await YellowCode.updateOne({
+              _id: code._id,
+              geofenceTracks: { $elemMatch: { userId: reqUser.id, insideGeofence: false } },
+            }, {
+              $set: {
+                'geofenceTracks.$.insideGeofence': true,
+                'geofenceTracks.$.lastNotifiedAt': now,
+                'geofenceTracks.$.lastTransitionAt': now,
+                'geofenceTracks.$.lastDistanceMeters': Math.round(distance),
+              },
+            })
+          : await YellowCode.updateOne({
+              _id: code._id,
+              geofenceTracks: { $not: { $elemMatch: { userId: reqUser.id } } },
+            }, {
+              $push: {
+                geofenceTracks: {
+                  userId: reqUser.id,
+                  insideGeofence: true,
+                  lastNotifiedAt: creatorInitialEntry ? null : now,
+                  lastTransitionAt: now,
+                  lastDistanceMeters: Math.round(distance),
+                },
+              },
+              ...(creatorInitialEntry ? { $set: { creatorInitialInside: false } } : {}),
+            });
+        if (transition.modifiedCount === 0) continue;
 
+        const eventId = require('crypto').randomUUID();
         await YellowCodeGeofenceEvent.create({
+          eventId,
           yellowCodeId: code._id,
           collectionId: code.collectionId || null,
           organizationId: code.organizationId || null,
@@ -146,39 +228,87 @@ async function checkProximity(reqUser, { latitude, longitude }) {
           eventType: GEOFENCE_EVENT_TYPES.ENTER,
           occurredAt: now,
           eventAt: now,
-          notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SENT,
+          notificationStatus: creatorInitialEntry
+            ? GEOFENCE_NOTIFICATION_STATUS.SUPPRESSED_CREATOR_INITIAL
+            : foreground
+              ? GEOFENCE_NOTIFICATION_STATUS.DISPLAYED
+              : GEOFENCE_NOTIFICATION_STATUS.PENDING,
           source: 'foreground_gps',
         });
+
+        if (creatorInitialEntry) {
+          suppressedInitialEntries.push(String(code._id));
+          continue;
+        }
 
         const title = `Yellow Code (${code.riskLevel} Risk) Nearby`;
         const body = `${code.address || 'Marked location'} · ${Math.round(distance)}m away${code.notes ? ` — ${code.notes}` : ''}`;
 
-        await Notification.create({
-          recipientUserId: reqUser.id,
-          category: 'yellow_code',
-          title,
-          body,
-          metadata: {
-            yellowCodeId: String(code._id),
-            riskLevel: code.riskLevel,
-            distanceMeters: Math.round(distance),
-            address: code.address,
-            notes: code.notes,
+        const deliveryKey = `yellow-code-geofence:${eventId}`;
+        const inserted = await Notification.updateOne(
+          { recipientUserId: reqUser.id, category: 'yellow_code', 'metadata.deliveryKey': deliveryKey },
+          {
+            $setOnInsert: {
+              recipientUserId: reqUser.id,
+              organizationId: code.organizationId || null,
+              category: 'yellow_code',
+              title,
+              body,
+              deliveryStatus: foreground ? 'delivered' : 'pending',
+              ...(foreground ? { deliveredAt: now } : {}),
+              metadata: {
+                deliveryKey,
+                eventId,
+                yellowCodeId: String(code._id),
+                riskLevel: code.riskLevel,
+                distanceMeters: Math.round(distance),
+                address: code.address,
+                notes: code.notes,
+              },
+            },
           },
-        });
+          { upsert: true }
+        );
 
         const tokens = (user?.pushTokens || []).map((t) => t.token).filter(Boolean);
-        if (tokens.length && typeof pushProvider.sendToToken === 'function') {
-          await Promise.allSettled(
+        if (
+          inserted.upsertedCount > 0 &&
+          !foreground &&
+          tokens.length &&
+          typeof pushProvider.sendToToken === 'function'
+        ) {
+          const deliveries = await Promise.allSettled(
             tokens.map((token) =>
               pushProvider.sendToToken({
                 token,
                 title,
                 body,
-                data: { category: 'yellow_code', yellowCodeId: String(code._id) },
+                data: { category: 'yellow_code', yellowCodeId: String(code._id), eventId },
               })
             )
           );
+          const accepted = deliveries.some((delivery) =>
+            delivery.status === 'fulfilled' && delivery.value?.status === 'sent'
+          );
+          if (accepted) {
+            await Notification.updateOne(
+              { recipientUserId: reqUser.id, category: 'yellow_code', 'metadata.deliveryKey': deliveryKey },
+              { $set: { deliveryStatus: 'sent' } }
+            );
+            await YellowCodeGeofenceEvent.updateOne(
+              { eventId },
+              { $set: { notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SENT } }
+            );
+          } else if (deliveries.every((delivery) => delivery.status === 'rejected')) {
+            await Notification.updateOne(
+              { recipientUserId: reqUser.id, category: 'yellow_code', 'metadata.deliveryKey': deliveryKey },
+              { $set: { deliveryStatus: 'failed' } }
+            );
+            await YellowCodeGeofenceEvent.updateOne(
+              { eventId },
+              { $set: { notificationStatus: GEOFENCE_NOTIFICATION_STATUS.FAILED } }
+            );
+          }
         }
 
         triggeredAlerts.push({
@@ -192,13 +322,20 @@ async function checkProximity(reqUser, { latitude, longitude }) {
         });
       }
     } else if (existingTrack && existingTrack.insideGeofence) {
-      // User exited 50m radius — reset so re-entry notifies again
-      existingTrack.insideGeofence = false;
-      existingTrack.lastDistanceMeters = Math.round(distance);
-      await code.save();
-
       const exitAt = new Date();
+      const transition = await YellowCode.updateOne({
+        _id: code._id,
+        geofenceTracks: { $elemMatch: { userId: reqUser.id, insideGeofence: true } },
+      }, {
+        $set: {
+          'geofenceTracks.$.insideGeofence': false,
+          'geofenceTracks.$.lastTransitionAt': exitAt,
+          'geofenceTracks.$.lastDistanceMeters': Math.round(distance),
+        },
+      });
+      if (transition.modifiedCount === 0) continue;
       await YellowCodeGeofenceEvent.create({
+        eventId: require('crypto').randomUUID(),
         yellowCodeId: code._id,
         collectionId: code.collectionId || null,
         organizationId: code.organizationId || null,
@@ -215,6 +352,7 @@ async function checkProximity(reqUser, { latitude, longitude }) {
   return {
     radiusMeters: GEOFENCE_RADIUS_METERS,
     triggeredAlerts,
+    suppressedInitialEntries,
   };
 }
 
@@ -281,11 +419,14 @@ async function getActiveGeofencesForUser(reqUser) {
   const codes = await YellowCode.find(filter)
     .sort({ updatedAt: -1 })
     .limit(100)
-    .select('_id collectionId riskLevel riskCategory notes address latitude longitude status updatedAt')
+    .select('_id createdBy creatorInitialInside collectionId riskLevel riskCategory notes address latitude longitude status updatedAt')
     .lean();
 
   return codes.map((c) => ({
     id: String(c._id),
+    createdBy: String(c.createdBy),
+    creatorInitialInside:
+      String(c.createdBy) === String(reqUser.id) && Boolean(c.creatorInitialInside),
     collectionId: c.collectionId ? String(c.collectionId) : null,
     riskLevel: c.riskLevel,
     riskCategory: c.riskCategory || '',
@@ -304,7 +445,7 @@ async function getActiveGeofencesForUser(reqUser) {
  * Raw user GPS coordinates are NEVER stored.
  */
 async function recordGeofenceEvent(reqUser, body = {}) {
-  const { yellowCodeId, eventType, occurredAt, notificationStatus, source } = body;
+  const { yellowCodeId, eventType, occurredAt, eventId, source, notificationStatus } = body;
   if (!yellowCodeId) {
     throw ApiError.badRequest('yellowCodeId is required');
   }
@@ -327,33 +468,26 @@ async function recordGeofenceEvent(reqUser, body = {}) {
   }
 
   const eventTime = occurredAt ? new Date(occurredAt) : new Date();
-  const trackIdx = code.geofenceTracks.findIndex((t) => String(t.userId) === String(reqUser.id));
-  const existingTrack = trackIdx >= 0 ? code.geofenceTracks[trackIdx] : null;
+  if (Number.isNaN(eventTime.getTime()) || eventTime.getTime() > Date.now() + 5 * 60 * 1000) {
+    throw ApiError.badRequest('occurredAt must be a valid timestamp no more than five minutes in the future');
+  }
 
-  if (eventType === GEOFENCE_EVENT_TYPES.ENTER) {
-    if (existingTrack && existingTrack.insideGeofence) {
-      return {
-        recorded: false,
-        duplicate: true,
-        notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SUPPRESSED_DUPLICATE,
-      };
+  const normalizedEventId = typeof eventId === 'string' && eventId.trim()
+    ? eventId.trim()
+    : require('crypto').randomUUID();
+  if (normalizedEventId.length > 128) {
+    throw ApiError.badRequest('eventId must not exceed 128 characters');
+  }
+
+  const priorEvent = await YellowCodeGeofenceEvent.findOne({ eventId: normalizedEventId }).lean();
+  if (priorEvent) {
+    if (
+      String(priorEvent.yellowCodeId) !== String(code._id) ||
+      String(priorEvent.userId) !== String(reqUser.id) ||
+      priorEvent.eventType !== eventType
+    ) {
+      throw ApiError.conflict('eventId has already been used for another geofence transition');
     }
-    if (existingTrack) {
-      existingTrack.insideGeofence = true;
-      existingTrack.lastNotifiedAt = eventTime;
-    } else {
-      code.geofenceTracks.push({
-        userId: reqUser.id,
-        insideGeofence: true,
-        lastNotifiedAt: eventTime,
-        lastDistanceMeters: null,
-      });
-    }
-    await code.save();
-  } else if (existingTrack && existingTrack.insideGeofence) {
-    existingTrack.insideGeofence = false;
-    await code.save();
-  } else {
     return {
       recorded: false,
       duplicate: true,
@@ -361,11 +495,100 @@ async function recordGeofenceEvent(reqUser, body = {}) {
     };
   }
 
-  const safeStatus = Object.values(GEOFENCE_NOTIFICATION_STATUS).includes(notificationStatus)
+  const userId = reqUser.id;
+  let transitioned = false;
+  let firstEntry = false;
+
+  if (eventType === GEOFENCE_EVENT_TYPES.ENTER) {
+    const updateExisting = await YellowCode.updateOne({
+      _id: code._id,
+      geofenceTracks: {
+        $elemMatch: {
+          userId,
+          insideGeofence: false,
+          $or: [
+            { lastTransitionAt: null },
+            { lastTransitionAt: { $exists: false } },
+            { lastTransitionAt: { $lt: eventTime } },
+          ],
+        },
+      },
+    }, {
+      $set: {
+        'geofenceTracks.$.insideGeofence': true,
+        'geofenceTracks.$.lastNotifiedAt': eventTime,
+        'geofenceTracks.$.lastTransitionAt': eventTime,
+      },
+    });
+    transitioned = updateExisting.modifiedCount > 0;
+
+    if (!transitioned) {
+      const insertTrack = await YellowCode.updateOne({
+        _id: code._id,
+        geofenceTracks: { $not: { $elemMatch: { userId } } },
+      }, {
+        $push: {
+          geofenceTracks: {
+            userId,
+            insideGeofence: true,
+            lastNotifiedAt: eventTime,
+            lastTransitionAt: eventTime,
+            lastDistanceMeters: null,
+          },
+        },
+      });
+      transitioned = insertTrack.modifiedCount > 0;
+      firstEntry = transitioned;
+    }
+  } else {
+    const exitUpdate = await YellowCode.updateOne({
+      _id: code._id,
+      geofenceTracks: {
+        $elemMatch: {
+          userId,
+          insideGeofence: true,
+          $or: [
+            { lastTransitionAt: null },
+            { lastTransitionAt: { $exists: false } },
+            { lastTransitionAt: { $lt: eventTime } },
+          ],
+        },
+      },
+    }, {
+      $set: {
+        'geofenceTracks.$.insideGeofence': false,
+        'geofenceTracks.$.lastTransitionAt': eventTime,
+      },
+    });
+    transitioned = exitUpdate.modifiedCount > 0;
+  }
+
+  if (!transitioned) {
+    return {
+      recorded: false,
+      duplicate: true,
+      notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SUPPRESSED_DUPLICATE,
+    };
+  }
+
+  const suppressCreatorInitial = eventType === GEOFENCE_EVENT_TYPES.ENTER &&
+    firstEntry &&
+    code.creatorInitialInside &&
+    String(code.createdBy) === String(reqUser.id);
+  const requestedNotificationStatus = [
+    GEOFENCE_NOTIFICATION_STATUS.DISPLAYED,
+    GEOFENCE_NOTIFICATION_STATUS.SENT,
+  ].includes(notificationStatus)
     ? notificationStatus
-    : GEOFENCE_NOTIFICATION_STATUS.DISPLAYED;
+    : GEOFENCE_NOTIFICATION_STATUS.PENDING;
+  const safeNotificationStatus = suppressCreatorInitial
+    ? GEOFENCE_NOTIFICATION_STATUS.SUPPRESSED_CREATOR_INITIAL
+    : eventType === GEOFENCE_EVENT_TYPES.ENTER
+      ? requestedNotificationStatus
+      : GEOFENCE_NOTIFICATION_STATUS.SENT;
 
   const event = await YellowCodeGeofenceEvent.create({
+    eventId: normalizedEventId,
     yellowCodeId: code._id,
     collectionId: code.collectionId || null,
     organizationId: code.organizationId || null,
@@ -373,14 +596,58 @@ async function recordGeofenceEvent(reqUser, body = {}) {
     eventType,
     occurredAt: eventTime,
     eventAt: eventTime,
-    notificationStatus: safeStatus,
+    notificationStatus: safeNotificationStatus,
     source: source === 'foreground_gps' ? 'foreground_gps' : 'android_geofence',
   });
+  if (suppressCreatorInitial) {
+    await YellowCode.updateOne(
+      { _id: code._id, creatorInitialInside: true },
+      { $set: { creatorInitialInside: false } }
+    );
+  }
+
+  let notification = null;
+  if (eventType === GEOFENCE_EVENT_TYPES.ENTER && !suppressCreatorInitial) {
+    const deliveryKey = `yellow-code-geofence:${normalizedEventId}`;
+    const insertResult = await Notification.updateOne(
+      { recipientUserId: userId, category: 'yellow_code', 'metadata.deliveryKey': deliveryKey },
+      {
+        $setOnInsert: {
+          recipientUserId: userId,
+          organizationId: code.organizationId || null,
+          category: 'yellow_code',
+          title: `Yellow Code (${code.riskLevel} Risk) Nearby`,
+          body: `${code.address || 'Marked location'}${code.notes ? ` — ${code.notes}` : ''}`,
+          deliveryStatus: 'pending',
+          ...(eventType === GEOFENCE_EVENT_TYPES.ENTER && notificationStatus === 'displayed'
+            ? { deliveryStatus: 'delivered', deliveredAt: new Date() }
+            : notificationStatus === 'sent'
+              ? { deliveryStatus: 'sent' }
+              : {}),
+          metadata: {
+            deliveryKey,
+            eventId: normalizedEventId,
+            yellowCodeId: String(code._id),
+            riskLevel: code.riskLevel,
+            address: code.address,
+            notes: code.notes,
+          },
+        },
+      },
+      { upsert: true }
+    );
+    notification = await Notification.findOne({
+      recipientUserId: userId,
+      category: 'yellow_code',
+      'metadata.deliveryKey': deliveryKey,
+    });
+  }
 
   return {
     recorded: true,
     duplicate: false,
     event,
+    notificationId: notification ? String(notification._id) : null,
   };
 }
 

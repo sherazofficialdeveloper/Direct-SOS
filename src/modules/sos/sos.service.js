@@ -868,6 +868,10 @@ async function reportServiceResult(id, reqUser, componentName, payload) {
     error: [COMPONENT_STATUS.FAILED, COMPONENT_STATUS.UNSUPPORTED, COMPONENT_STATUS.SKIPPED].includes(status)
       ? payload.error || null
       : null,
+    ...(payload.message !== undefined ? { message: payload.message } : {}),
+    ...(Array.isArray(payload.recipients) ? { recipients: payload.recipients } : {}),
+    ...(payload.recipientCount !== undefined ? { recipientCount: payload.recipientCount } : {}),
+    ...(payload.sentAt ? { sentAt: new Date(payload.sentAt) } : {}),
   });
   return getSosById(id, reqUser);
 }

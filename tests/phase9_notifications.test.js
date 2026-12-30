@@ -86,5 +86,40 @@ describe('Phase 9: Notification Tracking & Acknowledgement', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(reread.body.data.notification.deliveryStatus).toBe('acknowledged');
   });
+
+  test('returns recipient-specific unread count and only one card is marked read', async () => {
+    await Notification.create({
+      recipientUserId: userA._id,
+      category: 'yellow_code',
+      title: 'Yellow Code',
+      body: 'Hazard reported',
+      deliveryStatus: 'sent',
+    });
+
+    const initial = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(initial.status).toBe(200);
+    expect(initial.body.data.meta.unreadCount).toBe(2);
+
+    const firstRead = await request(app)
+      .patch(`/api/notifications/${note._id}/read`)
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(firstRead.status).toBe(200);
+    const repeatedRead = await request(app)
+      .patch(`/api/notifications/${note._id}/read`)
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(repeatedRead.status).toBe(200);
+
+    const after = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(after.body.data.meta.unreadCount).toBe(1);
+
+    const accountB = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${tokenB}`);
+    expect(accountB.body.data.meta.unreadCount).toBe(0);
+  });
 });
 

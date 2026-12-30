@@ -59,7 +59,33 @@ src/
 
 ## Environment Variables
 
-See `.env.example` for the full list. `MONGODB_URI` and `JWT_SECRET` are required — the app refuses to boot without them (outside of `NODE_ENV=test`). SMTP and Firebase credentials are optional at boot: an unconfigured provider remains unavailable and is recorded as `unsupported`; no delivery is reported without a real provider response.
+See `.env.example` for the full list.
+
+Core production variables:
+
+- `MONGODB_URI`
+- `MONGODB_DB_NAME`
+- `JWT_SECRET`
+- `CLIENT_ORIGIN`
+- `PORT`
+- `APP_NAME`
+- `APP_UNIVERSAL_LINK_BASE_URL`
+- `WEB_PORTAL_URL`
+- `EMERGENCY_LINK_BASE_URL`
+- `PLAY_STORE_URL`
+- `APP_STORE_URL`
+- `STORAGE_PROVIDER`
+- `STORAGE_LOCAL_PATH`
+- `STORAGE_BASE_URL`
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET_NAME`
+- `R2_PUBLIC_BASE_URL`
+
+In production, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_ORIGIN`, public universal/portal/tracking URLs, and storage configuration are validated at startup. `STORAGE_PROVIDER=r2` requires all R2 credentials and the bucket name. `STORAGE_PROVIDER=local` requires `STORAGE_LOCAL_PATH` and a public `STORAGE_BASE_URL`; localhost is rejected for production public URLs.
+
+Configure these values in the Hostinger Environment Variables panel. Never commit `.env` or real secret values. Firebase, Twilio/SMS, SMTP/Resend and Agora variables remain optional provider integrations and must be configured separately when that provider is used.
 
 ## Architecture Decisions
 
@@ -77,7 +103,6 @@ See `.env.example` for the full list. `MONGODB_URI` and `JWT_SECRET` are require
 
 ## Known limitations (Phase 5)
 
-- **Only the `local` storage provider is implemented** (writes to disk under `STORAGE_LOCAL_PATH`). `s3`/`firebase` are recognized by config but throw a clear "not implemented" error if selected — a real cloud provider needs a new branch in `storage.provider.js`, with zero caller changes.
 - **All real provider integrations (SMTP, FCM) are written against each service's documented API but have not been exercised against live accounts** — this build environment has no network access. Test with real credentials before production use.
 - **Manual SOS SMS and calls are not backend-dispatched** — they are emitted directly from the Android device via native telephony (`SmsManager` and `ACTION_CALL`) using the device SIM and cellular network. Backend internet-dependent services remain separate from that native mobile path.
 - **No device-token expiry beyond FCM-reported invalidity** — a token is only removed when the provider explicitly reports it as invalid/unregistered; there's no separate "stale after N days" sweep.

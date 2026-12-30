@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const User = require('../users/user.model');
 const PasswordResetToken = require('./passwordResetToken.model');
 const Collection = require('../collections/collection.model');

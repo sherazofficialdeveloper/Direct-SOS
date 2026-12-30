@@ -16,7 +16,7 @@ const {
  * Defined once and reused for all seven components below instead of
  * repeating the same {status, error, updatedAt} block seven times.
  */
-function componentSubSchema({ withStorageRef = false } = {}) {
+function componentSubSchema({ withStorageRef = false, withSmsDetails = false } = {}) {
   const fields = {
     status: { type: String, enum: Object.values(COMPONENT_STATUS), default: COMPONENT_STATUS.PENDING },
     error: { type: String, default: null }, // safe, human-readable message only — never a stack trace
@@ -29,6 +29,12 @@ function componentSubSchema({ withStorageRef = false } = {}) {
     // Needed to serve the file back with the correct Content-Type —
     // recorded from the upload itself, never trusted from elsewhere.
     fields.mimeType = { type: String, default: null };
+  }
+  if (withSmsDetails) {
+    fields.message = { type: String, default: null };
+    fields.recipients = { type: [String], default: undefined };
+    fields.recipientCount = { type: Number, default: null };
+    fields.sentAt = { type: Date, default: null };
   }
   return new Schema(fields, { _id: false });
 }
@@ -158,10 +164,10 @@ const sosSchema = new Schema(
           frontImage: { type: componentSubSchema({ withStorageRef: true }), default: () => ({}) },
           backImage: { type: componentSubSchema({ withStorageRef: true }), default: () => ({}) },
           audio: { type: componentSubSchema({ withStorageRef: true }), default: () => ({}) },
-          sms: { type: componentSubSchema(), default: () => ({}) },
-          profileSms: { type: componentSubSchema(), default: () => ({}) },
-          locationSms: { type: componentSubSchema(), default: () => ({}) },
-          trackingSms: { type: componentSubSchema(), default: () => ({}) },
+          sms: { type: componentSubSchema({ withSmsDetails: true }), default: () => ({}) },
+          profileSms: { type: componentSubSchema({ withSmsDetails: true }), default: () => ({}) },
+          locationSms: { type: componentSubSchema({ withSmsDetails: true }), default: () => ({}) },
+          trackingSms: { type: componentSubSchema({ withSmsDetails: true }), default: () => ({}) },
           email: { type: componentSubSchema(), default: () => ({}) },
           push: { type: componentSubSchema(), default: () => ({}) },
           call: { type: componentSubSchema(), default: () => ({}) },

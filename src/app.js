@@ -43,10 +43,10 @@ app.use(
 // doesn't gate at all), and combining a wildcard origin with
 // credentials is invalid per the Fetch spec anyway (browsers reject
 // it). Only enable it when a specific origin is actually configured.
-const isWildcardOrigin = env.clientOrigin === '*';
+const isWildcardOrigin = env.clientOrigins.includes('*');
 app.use(
   cors({
-    origin: env.clientOrigin,
+    origin: env.clientOrigins.length === 1 ? env.clientOrigins[0] : env.clientOrigins,
     credentials: !isWildcardOrigin,
   })
 );
@@ -87,7 +87,7 @@ app.use('/reset-password', express.static(resetPasswordPagePath));
 // --- Public emergency webpage ---
 // Deliberately separate from "/api": this serves the static HTML/CSS/JS
 // shell for the public emergency link (EMERGENCY_LINK_BASE_URL points
-// here, e.g. http://localhost:8000/e/<token>). The page itself is a thin
+// to the configured public /e/<token> route). The page itself is a thin
 // client that calls the existing GET /api/emergency/:token JSON endpoint
 // for data — this route never touches the database directly.
 const emergencyPagePath = path.join(__dirname, 'public/emergency');

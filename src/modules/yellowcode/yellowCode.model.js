@@ -19,6 +19,7 @@ const geofenceTrackSchema = new Schema(
     insideGeofence: { type: Boolean, default: false },
     lastNotifiedAt: { type: Date, default: null },
     lastDistanceMeters: { type: Number, default: null },
+    lastTransitionAt: { type: Date, default: null },
   },
   { _id: false }
 );
@@ -38,6 +39,7 @@ const yellowCodeSchema = new Schema(
     address: { type: String, trim: true, default: '' },
     latitude: { type: Number, required: true },
     longitude: { type: Number, required: true },
+    creatorInitialInside: { type: Boolean, default: false },
     status: {
       type: String,
       enum: Object.values(YELLOW_STATUS),

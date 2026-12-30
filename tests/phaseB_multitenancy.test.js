@@ -433,7 +433,7 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
     await Organization.findOneAndUpdate(
       { code: 'ENFORIX' },
       { $setOnInsert: { name: 'Enforix', code: 'ENFORIX', status: 'active', isReservedAdmin: true } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     await request(app)

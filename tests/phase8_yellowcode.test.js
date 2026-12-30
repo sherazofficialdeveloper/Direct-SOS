@@ -70,7 +70,7 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     const outsideGroupRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userBToken}`)
-      .send({ latitude: -37.81365, longitude: 144.9631 });
+      .send({ latitude: -37.81365, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(outsideGroupRes.status).toBe(200);
     expect(outsideGroupRes.body.data.triggeredAlerts).toHaveLength(0);
 
@@ -78,14 +78,14 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     const farRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8156, longitude: 144.9631 });
+      .send({ latitude: -37.8156, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(farRes.body.data.triggeredAlerts).toHaveLength(0);
 
     // User A2 enters within ~22m -> 1 alert
     const enterRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8138, longitude: 144.9631 });
+      .send({ latitude: -37.8138, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(enterRes.body.data.triggeredAlerts).toHaveLength(1);
     expect(enterRes.body.data.triggeredAlerts[0].riskLevel).toBe('High');
 
@@ -93,18 +93,18 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     const stayRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8137, longitude: 144.9631 });
+      .send({ latitude: -37.8137, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(stayRes.body.data.triggeredAlerts).toHaveLength(0);
 
     // User A2 exits (>50m) then re-enters (<50m) -> triggers fresh alert
     await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8156, longitude: 144.9631 });
+      .send({ latitude: -37.8156, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     const reenterRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.81375, longitude: 144.9631 });
+      .send({ latitude: -37.81375, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(reenterRes.body.data.triggeredAlerts).toHaveLength(1);
   });
 
@@ -206,6 +206,117 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     expect(exitEv.status).toBe(200);
     expect(exitEv.body.data.recorded).toBe(false);
     expect(exitEv.body.data.duplicate).toBe(true);
+  });
+
+  test('silently records the creator already inside, then alerts on a later re-entry', async () => {
+    const createRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        creatorLatitude: -37.8136,
+        creatorLongitude: 144.9631,
+        creatorAccuracy: 5,
+        creatorLocationCapturedAt: new Date().toISOString(),
+        riskLevel: 'High',
+        notes: 'Creator is inside the zone',
+      });
+    const codeId = createRes.body.data.yellowCode.id;
+      const creator = await User.findOne({username: 'geousera1'});
+
+    const creatorGeofences = await request(app)
+      .get('/api/yellow-codes/active-geofences')
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(creatorGeofences.body.data.geofences[0].creatorInitialInside).toBe(true);
+
+    const silentEnter = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({yellowCodeId: codeId, eventType: 'enter', eventId: 'creator-initial'});
+    expect(silentEnter.status).toBe(201);
+    expect(silentEnter.body.data.event.notificationStatus).toBe('suppressed_creator_initial');
+    expect(await Notification.countDocuments({recipientUserId: creator._id})).toBe(0);
+
+    const exit = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({yellowCodeId: codeId, eventType: 'exit', eventId: 'creator-exit'});
+    expect(exit.body.data.recorded).toBe(true);
+
+    const reentry = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({yellowCodeId: codeId, eventType: 'enter', eventId: 'creator-reentry'});
+    expect(reentry.body.data.event.notificationStatus).toBe('pending');
+    expect(reentry.body.data.notificationId).toBeTruthy();
+    expect(await Notification.countDocuments({category: 'yellow_code'})).toBe(1);
+  });
+
+  test('creates one recipient notification for an inside-user entry and deduplicates retries', async () => {
+    const createRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        riskLevel: 'Medium',
+      });
+    const codeId = createRes.body.data.yellowCode.id;
+    const eventBody = {yellowCodeId: codeId, eventType: 'enter', eventId: 'member-entry-1'};
+
+    const first = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userA2Token}`)
+      .send(eventBody);
+    expect(first.status).toBe(201);
+    expect(first.body.data.notificationId).toBeTruthy();
+
+    const retry = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userA2Token}`)
+      .send(eventBody);
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.duplicate).toBe(true);
+    expect(await Notification.countDocuments({category: 'yellow_code'})).toBe(1);
+  });
+
+  test('initial fresh proximity evaluation alerts an authorized member already inside and rejects stale fixes', async () => {
+    const createRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        riskLevel: 'Medium',
+      });
+
+    const stale = await request(app)
+      .post('/api/yellow-codes/proximity-check')
+      .set('Authorization', `Bearer ${userA2Token}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        accuracy: 5,
+        capturedAt: new Date(Date.now() - 31_000).toISOString(),
+      });
+    expect(stale.body.data.skippedReason).toBe('stale_location');
+    const member = await User.findOne({username: 'geousera2'});
+    const code = await YellowCode.findById(createRes.body.data.yellowCode.id).lean();
+    expect(code.geofenceTracks.some(track => String(track.userId) === String(member._id))).toBe(false);
+
+    const initialInside = await request(app)
+      .post('/api/yellow-codes/proximity-check')
+      .set('Authorization', `Bearer ${userA2Token}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        accuracy: 5,
+        capturedAt: new Date().toISOString(),
+        foreground: true,
+      });
+    expect(initialInside.body.data.triggeredAlerts).toHaveLength(1);
+    expect(await Notification.countDocuments({recipientUserId: member._id, category: 'yellow_code'})).toBe(1);
   });
 });
 

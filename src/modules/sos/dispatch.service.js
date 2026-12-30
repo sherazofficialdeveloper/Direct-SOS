@@ -246,7 +246,15 @@ async function dispatchEmail(sos, recipients, subject, renderedMessage) {
  */
 async function markAllDispatchComponentsFailed(sos, error) {
   await Promise.all(
-    [COMPONENT_NAMES.PUSH, COMPONENT_NAMES.SMS, COMPONENT_NAMES.EMAIL, COMPONENT_NAMES.CALL].map((name) =>
+    [
+      COMPONENT_NAMES.PUSH,
+      COMPONENT_NAMES.SMS,
+      COMPONENT_NAMES.PROFILE_SMS,
+      COMPONENT_NAMES.LOCATION_SMS,
+      COMPONENT_NAMES.TRACKING_SMS,
+      COMPONENT_NAMES.EMAIL,
+      COMPONENT_NAMES.CALL,
+    ].map((name) =>
       setComponentStatus(sos._id, name, COMPONENT_STATUS.FAILED, { error })
     )
   );
@@ -307,8 +315,17 @@ async function dispatchSos(sos) {
   const dispatchTasks = [
     dispatchNotification(sos, user, collection),
     dispatchEmail(sos, recipients, `SOS Alert — ${user.username}`, renderedMessage),
-    setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.SKIPPED, {
-      error: 'SMS is transmitted by the authenticated device and reported separately as profileSms, locationSms, and trackingSms.',
+    setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.PENDING, {
+      error: 'Awaiting authenticated-device SMS dispatch.',
+    }),
+    setComponentStatus(sos._id, COMPONENT_NAMES.PROFILE_SMS, COMPONENT_STATUS.PENDING, {
+      error: null,
+    }),
+    setComponentStatus(sos._id, COMPONENT_NAMES.LOCATION_SMS, COMPONENT_STATUS.PENDING, {
+      error: null,
+    }),
+    setComponentStatus(sos._id, COMPONENT_NAMES.TRACKING_SMS, COMPONENT_STATUS.PENDING, {
+      error: null,
     }),
   ];
 

@@ -154,6 +154,78 @@ describe('POST /api/sos (creation + ownership)', () => {
     expect(res.body.data.sos.emergencyMessage).toBe('Custom danger message');
   });
 
+  test('profile emergency message update is persisted and used by the next SOS', async () => {
+    const collection = await createCollection();
+    const { token } = await createUserAndLogin({ collectionId: collection._id });
+
+    const updatedProfile = await request(app)
+      .patch('/api/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({username: 'updated-sos-user', emergencyMessage: 'Hi, I am updated-sos-user. I may be in danger.'});
+    expect(updatedProfile.status).toBe(200);
+
+    const me = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`);
+    expect(me.status).toBe(200);
+    expect(me.body.data.user.emergencyMessage).toBe('Hi, I am updated-sos-user. I may be in danger.');
+
+    const sos = await request(app)
+      .post('/api/sos')
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+    expect(sos.status).toBe(201);
+    expect(sos.body.data.sos.emergencyMessage).toBe('Hi, I am updated-sos-user. I may be in danger.');
+  });
+
+  test('profile message updates ("Hello World" -> "I need help") are persisted per user and isolated across users', async () => {
+    const collection = await createCollection();
+    const userA = await createUserAndLogin({ collectionId: collection._id, username: 'profileusera' });
+    const userB = await createUserAndLogin({ collectionId: collection._id, username: 'profileuserb' });
+
+    // Test A: User A saves "Hello World"
+    const saveA1 = await request(app)
+      .patch('/api/users/me')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({ emergencyMessage: 'Hello World' });
+    expect(saveA1.status).toBe(200);
+
+    const sosA1 = await request(app)
+      .post('/api/sos')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({});
+    expect(sosA1.status).toBe(201);
+    expect(sosA1.body.data.sos.emergencyMessage).toBe('Hello World');
+
+    // Test B: User A updates to "I need help"
+    const saveA2 = await request(app)
+      .patch('/api/users/me')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({ emergencyMessage: 'I need help' });
+    expect(saveA2.status).toBe(200);
+
+    const sosA2 = await request(app)
+      .post('/api/sos')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({});
+    expect(sosA2.status).toBe(201);
+    expect(sosA2.body.data.sos.emergencyMessage).toBe('I need help');
+
+    // Test E: User B has their own independent profile message
+    const saveB = await request(app)
+      .patch('/api/users/me')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ emergencyMessage: 'User B custom SOS alert' });
+    expect(saveB.status).toBe(200);
+
+    const sosB = await request(app)
+      .post('/api/sos')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({});
+    expect(sosB.status).toBe(201);
+    expect(sosB.body.data.sos.emergencyMessage).toBe('User B custom SOS alert');
+  });
+
   test('duplicate offline-sync retry with the same idempotencyKey returns the original SOS, not a new one', async () => {
     const collection = await createCollection();
     const { token } = await createUserAndLogin({ collectionId: collection._id });

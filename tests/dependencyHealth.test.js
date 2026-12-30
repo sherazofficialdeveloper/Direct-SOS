@@ -60,6 +60,10 @@ describe('Optional dependency degradation & recovery (R2, FCM, Resend)', () => {
       JWT_SECRET: '12345678901234567890123456789012',
       CLIENT_ORIGIN: 'https://app.directsos.test',
       CREDENTIAL_ENCRYPTION_KEY: 'abcdefghijklmnopqrstuvwxzy0123456789AB',
+      APP_UNIVERSAL_LINK_BASE_URL: 'https://app.directsos.test',
+      WEB_PORTAL_URL: 'https://app.directsos.test',
+      EMERGENCY_LINK_BASE_URL: 'https://app.directsos.test/e',
+      STORAGE_BASE_URL: 'https://app.directsos.test/uploads',
     };
   });
 

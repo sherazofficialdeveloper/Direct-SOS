@@ -16,7 +16,15 @@ async function setComponentStatus(
   sosId,
   componentName,
   status,
-  { error = null, storageRef = undefined, mimeType = undefined } = {}
+  {
+    error = null,
+    storageRef = undefined,
+    mimeType = undefined,
+    message = undefined,
+    recipients = undefined,
+    recipientCount = undefined,
+    sentAt = undefined,
+  } = {}
 ) {
   const set = {
     [`components.${componentName}.status`]: status,
@@ -28,6 +36,18 @@ async function setComponentStatus(
   }
   if (mimeType !== undefined) {
     set[`components.${componentName}.mimeType`] = mimeType;
+  }
+  if (message !== undefined) {
+    set[`components.${componentName}.message`] = message;
+  }
+  if (recipients !== undefined) {
+    set[`components.${componentName}.recipients`] = recipients;
+  }
+  if (recipientCount !== undefined) {
+    set[`components.${componentName}.recipientCount`] = recipientCount;
+  }
+  if (sentAt !== undefined) {
+    set[`components.${componentName}.sentAt`] = sentAt;
   }
   await Sos.updateOne({ _id: sosId }, { $set: set });
 }

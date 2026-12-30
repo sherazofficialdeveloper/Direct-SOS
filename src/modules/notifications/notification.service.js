@@ -164,8 +164,17 @@ async function listForUser(userId, query = {}) {
       .limit(limit),
     Notification.countDocuments(filter),
   ]);
-
-  return { items, meta: buildPaginationMeta({ page, limit, total }) };
+  const unreadCount = await Notification.countDocuments({
+    recipientUserId: userId,
+    isRead: false,
+  });
+  return {
+    items,
+    meta: {
+      ...buildPaginationMeta({ page, limit, total }),
+      unreadCount,
+    },
+  };
 }
 
 async function markAllRead(userId) {
@@ -198,19 +207,32 @@ async function markDelivered(notificationId, userId) {
 }
 
 async function markRead(notificationId, userId) {
-  const notification = await Notification.findById(notificationId);
-  if (!notification) {
+  const existing = await Notification.findOne({
+    _id: notificationId,
+  }).select('_id recipientUserId isRead deliveryStatus').lean();
+  if (!existing) {
     throw ApiError.notFound('Notification not found');
   }
-  if (String(notification.recipientUserId) !== String(userId)) {
+  if (String(existing.recipientUserId) !== String(userId)) {
     throw ApiError.forbidden('You do not have permission to access this notification');
   }
-  notification.isRead = true;
-  notification.readAt = notification.readAt || new Date();
-  if (notification.deliveryStatus !== 'acknowledged') {
-    notification.deliveryStatus = 'read';
+  if (existing.isRead) {
+    return Notification.findById(notificationId);
   }
-  await notification.save();
+  const notification = await Notification.findOneAndUpdate(
+    {_id: notificationId, recipientUserId: userId, isRead: false},
+    {
+      $set: {
+        isRead: true,
+        readAt: new Date(),
+        ...(existing.deliveryStatus === 'acknowledged' ? {} : {deliveryStatus: 'read'}),
+      },
+    },
+    {returnDocument: 'after'},
+  );
+  if (!notification) {
+    return Notification.findById(notificationId);
+  }
   return notification;
 }
 

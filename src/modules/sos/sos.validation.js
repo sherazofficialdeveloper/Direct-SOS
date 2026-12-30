@@ -151,7 +151,12 @@ const reportServiceValidation = [
     .notEmpty()
     .isIn(Object.values(COMPONENT_STATUS))
     .withMessage(`status must be one of: ${Object.values(COMPONENT_STATUS).join(', ')}`),
-  body('error').optional().isLength({max: 500}),
+  body('error').optional({ nullable: true }).isLength({max: 500}),
+  body('message').optional({ nullable: true }).isString().isLength({max: 1000}),
+  body('recipients').optional().isArray({max: 100}),
+  body('recipients.*').optional().isString().isLength({max: 64}),
+  body('recipientCount').optional({ nullable: true }).isInt({min: 0, max: 1000}),
+  body('sentAt').optional({ nullable: true }).isISO8601(),
 ];
 
 const liveLocationPingValidation = [
