@@ -136,7 +136,16 @@ const reportMediaValidation = [
 const reportServiceValidation = [
   ...sosIdParamValidation,
   param('component')
-    .isIn([COMPONENT_NAMES.SMS, COMPONENT_NAMES.EMAIL, COMPONENT_NAMES.PUSH, COMPONENT_NAMES.CALL, COMPONENT_NAMES.BACKEND])
+    .isIn([
+      COMPONENT_NAMES.SMS,
+      COMPONENT_NAMES.PROFILE_SMS,
+      COMPONENT_NAMES.LOCATION_SMS,
+      COMPONENT_NAMES.TRACKING_SMS,
+      COMPONENT_NAMES.EMAIL,
+      COMPONENT_NAMES.PUSH,
+      COMPONENT_NAMES.CALL,
+      COMPONENT_NAMES.BACKEND,
+    ])
     .withMessage('component must be a dispatch or backend component'),
   body('status')
     .notEmpty()

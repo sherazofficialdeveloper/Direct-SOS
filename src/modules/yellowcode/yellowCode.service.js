@@ -68,12 +68,13 @@ async function createYellowCode(reqUser, body = {}) {
       deletedAt: null,
       status: 'active',
       _id: { $ne: reqUser.id },
-      $or: [
-        { role: ROLES.PEOPLE_LEADER },
-        ...(primaryCollectionId
-          ? [{ groupMemberships: { $elemMatch: { collectionId: primaryCollectionId, role: { $in: ['boss', 'people leader'] } } } }]
-          : []),
-      ],
+      ...(primaryCollectionId ? {
+        $or: [
+          { collectionId: primaryCollectionId },
+          { groupMemberships: { $elemMatch: { collectionId: primaryCollectionId, role: { $in: ['boss', 'people leader'] } } } },
+        ],
+      } : {}),
+      role: ROLES.PEOPLE_LEADER,
     };
     const leaders = await User.find(leaderQuery).select('_id pushTokens').lean().catch(() => []);
     if (leaders.length > 0) {
@@ -104,11 +105,12 @@ async function checkProximity(reqUser, { latitude, longitude }) {
     throw ApiError.badRequest('Valid latitude and longitude are required');
   }
 
-  const user = await User.findById(reqUser.id).select('collectionId groupMemberships pushTokens');
+  const user = await User.findById(reqUser.id).select('collectionId groupMemberships pushTokens organizationId');
   const groupIds = getUserCollectionIds(user || reqUser);
   const filter = { status: YELLOW_STATUS.ACTIVE };
   if (reqUser.role !== ROLES.ADMIN) {
     filter.collectionId = { $in: groupIds };
+    if (user?.organizationId) filter.organizationId = user.organizationId;
   }
 
   const activeCodes = await YellowCode.find(filter).populate('createdBy', 'username email');
@@ -267,11 +269,12 @@ async function getYellowCodeById(id, reqUser) {
 }
 
 async function getActiveGeofencesForUser(reqUser) {
-  const user = await User.findById(reqUser.id).select('collectionId groupMemberships');
+  const user = await User.findById(reqUser.id).select('collectionId groupMemberships organizationId');
   const groupIds = getUserCollectionIds(user || reqUser);
   const filter = { status: YELLOW_STATUS.ACTIVE };
   if (reqUser.role !== ROLES.ADMIN) {
     filter.collectionId = { $in: groupIds };
+    if (user?.organizationId) filter.organizationId = user.organizationId;
   }
 
   // Android supports up to 100 active geofences per app.
@@ -315,10 +318,10 @@ async function recordGeofenceEvent(reqUser, body = {}) {
   }
 
   if (reqUser.role !== ROLES.ADMIN) {
-    const user = await User.findById(reqUser.id).select('collectionId groupMemberships');
+    const user = await User.findById(reqUser.id).select('collectionId groupMemberships organizationId');
     const groupIds = getUserCollectionIds(user || reqUser);
     const cid = String(code.collectionId || '');
-    if (!groupIds.includes(cid)) {
+    if (!groupIds.includes(cid) || String(code.organizationId || '') !== String(user?.organizationId || reqUser.organizationId || '')) {
       throw ApiError.forbidden('You do not have permission to access this Yellow Code');
     }
   }
@@ -350,6 +353,12 @@ async function recordGeofenceEvent(reqUser, body = {}) {
   } else if (existingTrack && existingTrack.insideGeofence) {
     existingTrack.insideGeofence = false;
     await code.save();
+  } else {
+    return {
+      recorded: false,
+      duplicate: true,
+      notificationStatus: GEOFENCE_NOTIFICATION_STATUS.SUPPRESSED_DUPLICATE,
+    };
   }
 
   const safeStatus = Object.values(GEOFENCE_NOTIFICATION_STATUS).includes(notificationStatus)

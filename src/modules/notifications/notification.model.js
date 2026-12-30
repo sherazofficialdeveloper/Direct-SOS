@@ -84,6 +84,10 @@ notificationSchema.index(
   { recipientUserId: 1, category: 1, 'metadata.deliveryKey': 1 },
   { unique: true, partialFilterExpression: { 'metadata.deliveryKey': { $type: 'string' } } }
 );
+notificationSchema.index(
+  {recipientUserId: 1, category: 1, 'metadata.teamAlertKey': 1},
+  {unique: true, partialFilterExpression: {'metadata.teamAlertKey': {$type: 'string'}}},
+);
 
 const Notification = mongoose.model('Notification', notificationSchema);
 

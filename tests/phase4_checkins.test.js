@@ -8,6 +8,7 @@ const User = require('../src/modules/users/user.model');
 const Collection = require('../src/modules/collections/collection.model');
 const CheckIn = require('../src/modules/checkins/checkIn.model');
 const Organization = require('../src/modules/organizations/organization.model');
+const Notification = require('../src/modules/notifications/notification.model');
 const { ROLES } = require('../src/constants/roles');
 const { COLLECTION_TYPES, USER_STATUS } = require('../src/constants/sosConstants');
 
@@ -37,6 +38,7 @@ describe('Phase 4: Check-In / Check-Out', () => {
       Collection.deleteMany({}),
       CheckIn.deleteMany({}),
       Organization.deleteMany({}),
+      Notification.deleteMany({}),
     ]);
 
     organization = await Organization.create({name: 'Check-In Test Org', code: 'CI_TEST'});
@@ -202,6 +204,35 @@ describe('Phase 4: Check-In / Check-Out', () => {
       .send({idempotencyKey: 'team-alert-1'});
     expect(repeated.status).toBe(200);
     expect(repeated.body.data.alreadyExisted).toBe(true);
+  });
+
+  test('concurrent Team Alert retries create only one notification per authorized leader', async () => {
+    const leader = await User.findOne({role: ROLES.PEOPLE_LEADER});
+    const leaderBefore = await Notification.countDocuments({
+      recipientUserId: leader._id,
+      category: 'check_in',
+      'metadata.teamAlertKey': 'team-alert-concurrent',
+    });
+    expect(leaderBefore).toBe(0);
+
+    const responses = await Promise.all([
+      request(app)
+        .post('/api/check-ins/alert-team')
+        .set('Authorization', `Bearer ${userAToken}`)
+        .send({idempotencyKey: 'team-alert-concurrent', location: {latitude: -37.8136, longitude: 144.9631}}),
+      request(app)
+        .post('/api/check-ins/alert-team')
+        .set('Authorization', `Bearer ${userAToken}`)
+        .send({idempotencyKey: 'team-alert-concurrent', location: {latitude: -37.8136, longitude: 144.9631}}),
+    ]);
+
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    const leaderAfter = await Notification.countDocuments({
+      recipientUserId: leader._id,
+      category: 'check_in',
+      'metadata.teamAlertKey': 'team-alert-concurrent',
+    });
+    expect(leaderAfter).toBe(1);
   });
 });
 

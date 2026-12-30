@@ -14,6 +14,7 @@ const app = require('../src/app');
 const schedulerService = require('../src/modules/scheduler/scheduler.service');
 const User = require('../src/modules/users/user.model');
 const Collection = require('../src/modules/collections/collection.model');
+const storageProvider = require('../src/services/storage/storage.provider');
 const { ROLES } = require('../src/constants/roles');
 const { COMPONENT_STATUS } = require('../src/constants/sosConstants');
 
@@ -201,6 +202,28 @@ describe('Media upload (front/back image, audio)', () => {
     expect(res.body.data.sos.components.audio.status).toBe(COMPONENT_STATUS.FAILED);
   });
 
+  test('SECURITY: a storageRef from another SOS cannot be attached to this SOS', async () => {
+    const collection = await createCollection();
+    const {token} = await createUserAndLogin({collectionId: collection._id});
+    const first = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
+    const second = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
+    const firstId = first.body.data.sos.id;
+    const secondId = second.body.data.sos.id;
+
+    const secondUpload = await request(app)
+      .patch(`/api/sos/${secondId}/media/frontImage/upload`)
+      .set('Authorization', `Bearer ${token}`)
+      .attach('file', TINY_JPEG, {filename: 'front.jpg', contentType: 'image/jpeg'});
+    expect(secondUpload.status).toBe(200);
+    const foreignRef = secondUpload.body.data.sos.components.frontImage.storageRef;
+
+    const reportRes = await request(app)
+      .patch(`/api/sos/${firstId}/media/frontImage`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({status: 'success', storageRef: foreignRef});
+    expect(reportRes.status).toBe(400);
+  });
+
   test('SECURITY: a client-supplied storageRef attempting path traversal cannot read files outside the upload directory', async () => {
     const collection = await createCollection();
     const { token } = await createUserAndLogin({ collectionId: collection._id });
@@ -213,16 +236,15 @@ describe('Media upload (front/back image, audio)', () => {
       .patch(`/api/sos/${sosId}/media/frontImage`)
       .set('Authorization', `Bearer ${token}`)
       .send({ status: 'success', storageRef: '../../../../../../../../etc/passwd' });
-    expect(reportRes.status).toBe(200); // reporting the reference itself is allowed
+    expect(reportRes.status).toBe(400);
 
     // Attempting to retrieve it must be blocked, not stream an arbitrary file.
     // Attempting to retrieve it must be blocked with 400, not stream an arbitrary file.
     const fileRes = await request(app)
       .get(`/api/sos/${sosId}/media/frontImage/file`)
       .set('Authorization', `Bearer ${token}`);
-    expect(fileRes.status).toBe(400);
+    expect(fileRes.status).toBe(404);
     expect(fileRes.body.success).toBe(false);
-    expect(fileRes.body.message).toBe('Invalid storage reference');
   });
 
   test('an active SOS\'s uploaded media is publicly retrievable via the emergency link; deactivation stops it', async () => {

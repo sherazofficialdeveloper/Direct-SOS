@@ -829,6 +829,26 @@ async function reportMedia(id, reqUser, componentName, payload) {
   const status = [COMPONENT_STATUS.FAILED, COMPONENT_STATUS.UNSUPPORTED, COMPONENT_STATUS.SKIPPED].includes(payload.status)
     ? payload.status
     : COMPONENT_STATUS.SUCCESS;
+  if (status === COMPONENT_STATUS.SUCCESS) {
+    const storageRef = String(payload.storageRef || '').trim();
+    const orgSegment = sos.organizationId ? String(sos.organizationId) : 'unassigned';
+    const dateSegment = new Date(sos.createdAt || Date.now()).toISOString().slice(0, 10);
+    const ownedPrefixes = [
+      `organizations/${orgSegment}/incidents/${dateSegment}/${id}/`,
+      `sos/${id}/`,
+    ];
+    if (!storageRef || storageRef.includes('..') || storageRef.startsWith('/') || !ownedPrefixes.some(prefix => storageRef.startsWith(prefix))) {
+      throw ApiError.badRequest('Storage reference is not associated with this SOS');
+    }
+    try {
+      await storageProvider.readStream(storageRef);
+    } catch (err) {
+      if (err?.statusCode === 404 || err?.code === 'NoSuchKey') {
+        throw ApiError.badRequest('Storage reference does not identify an uploaded media object');
+      }
+      throw err;
+    }
+  }
   await setComponentStatus(id, componentName, status, {
     error: status === COMPONENT_STATUS.FAILED ? payload.error : null,
     storageRef: status === COMPONENT_STATUS.SUCCESS ? payload.storageRef : null,
@@ -1136,6 +1156,15 @@ async function getMediaFileStream(id, reqUser, componentName) {
 
   if (!component || component.status !== COMPONENT_STATUS.SUCCESS || !component.storageRef) {
     throw ApiError.notFound('Media is not available for this component');
+  }
+  const orgSegment = sos.organizationId ? String(sos.organizationId) : 'unassigned';
+  const dateSegment = new Date(sos.createdAt || Date.now()).toISOString().slice(0, 10);
+  const ownedPrefixes = [
+    `organizations/${orgSegment}/incidents/${dateSegment}/${id}/`,
+    `sos/${id}/`,
+  ];
+  if (!ownedPrefixes.some(prefix => String(component.storageRef).startsWith(prefix))) {
+    throw ApiError.forbidden('Media reference is not associated with this SOS');
   }
 
   return {

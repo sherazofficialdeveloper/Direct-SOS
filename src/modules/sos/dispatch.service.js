@@ -307,7 +307,9 @@ async function dispatchSos(sos) {
   const dispatchTasks = [
     dispatchNotification(sos, user, collection),
     dispatchEmail(sos, recipients, `SOS Alert — ${user.username}`, renderedMessage),
-    dispatchSms(sos, recipients, renderedMessage),
+    setComponentStatus(sos._id, COMPONENT_NAMES.SMS, COMPONENT_STATUS.SKIPPED, {
+      error: 'SMS is transmitted by the authenticated device and reported separately as profileSms, locationSms, and trackingSms.',
+    }),
   ];
 
   // Assistant SOS tracks SMS / voice / outbound call provider status honestly:

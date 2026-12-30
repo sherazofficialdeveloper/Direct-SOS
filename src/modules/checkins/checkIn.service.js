@@ -276,25 +276,34 @@ async function alertTeam(reqUser, body = {}) {
   }
 
   if (leaders.length) {
-    await Notification.insertMany(
-      leaders.map((leader) => ({
-        recipientUserId: leader._id,
-        organizationId: user.organizationId,
-        category: 'check_in',
-        title,
-        body: bodyText,
-        deliveryStatus: 'pending',
-        metadata: {
-          event: 'team_alert',
-          idempotencyKey,
-          location,
+    const teamAlertKey = idempotencyKey;
+    const operations = leaders.map((leader) => ({
+      updateOne: {
+        filter: {
+          recipientUserId: leader._id,
+          category: 'check_in',
+          'metadata.teamAlertKey': teamAlertKey,
         },
-      })),
-      { ordered: false },
-    );
-    const tokens = leaders.flatMap((leader) => (leader.pushTokens || []).map((item) => item.token).filter(Boolean));
+        update: {
+          $setOnInsert: {
+            recipientUserId: leader._id,
+            organizationId: user.organizationId,
+            category: 'check_in',
+            title,
+            body: bodyText,
+            deliveryStatus: 'pending',
+            metadata: {event: 'team_alert', idempotencyKey, teamAlertKey, location},
+          },
+        },
+        upsert: true,
+      },
+    }));
+    const result = await Notification.bulkWrite(operations, {ordered: false});
+    const insertedIndexes = new Set(Object.keys(result.upsertedIds || {}).map(Number));
+    const insertedLeaders = leaders.filter((_, index) => insertedIndexes.has(index));
+    const tokens = insertedLeaders.flatMap((leader) => (leader.pushTokens || []).map((item) => item.token).filter(Boolean));
     await Promise.allSettled(tokens.map((token) =>
-      pushProvider.sendToToken({ token, title, body: bodyText, data: { category: 'team_alert', idempotencyKey } }),
+      pushProvider.sendToToken({token, title, body: bodyText, data: {category: 'team_alert', idempotencyKey}})
     ));
   }
 

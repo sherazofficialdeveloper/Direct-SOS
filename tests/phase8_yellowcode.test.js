@@ -184,5 +184,28 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     expect(reenterEv.status).toBe(201);
     expect(reenterEv.body.data.recorded).toBe(true);
   });
+
+  test('suppresses an EXIT event without a prior ENTER state', async () => {
+    const createRes = await request(app)
+      .post('/api/yellow-codes')
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({
+        latitude: -37.8136,
+        longitude: 144.9631,
+        address: 'Test hazard',
+        riskLevel: 'Low',
+        notes: 'Exit dedupe fixture',
+      });
+    const codeId = createRes.body.data.yellowCode.id;
+
+    const exitEv = await request(app)
+      .post('/api/yellow-codes/geofence-events')
+      .set('Authorization', `Bearer ${userA2Token}`)
+      .send({yellowCodeId: codeId, eventType: 'exit'});
+
+    expect(exitEv.status).toBe(200);
+    expect(exitEv.body.data.recorded).toBe(false);
+    expect(exitEv.body.data.duplicate).toBe(true);
+  });
 });
 

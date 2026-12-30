@@ -16,6 +16,7 @@ const Collection = require('../src/modules/collections/collection.model');
 const Sos = require('../src/modules/sos/sos.model');
 const ScheduledJob = require('../src/modules/scheduler/scheduledJob.model');
 const Notification = require('../src/modules/notifications/notification.model');
+const storageProvider = require('../src/services/storage/storage.provider');
 const { ROLES } = require('../src/constants/roles');
 const { SOS_STATUS, LIVE_LOCATION_STATUS, COMPONENT_STATUS, LOCATION_STATUS } = require('../src/constants/sosConstants');
 
@@ -416,10 +417,16 @@ describe('SOS activation + dispatch (component failure isolation)', () => {
     expect(failRes.body.data.sos.components.frontImage.error).toBe('Front camera permission unavailable');
     expect(failRes.body.data.sos.status).toBe(SOS_STATUS.ACTIVE); // SOS itself unaffected
 
+    const backStorageRef = await storageProvider.store({
+      buffer: Buffer.from('back-image'),
+      folder: `sos/${sosId}/back`,
+      originalFilename: 'back.jpg',
+      contentType: 'image/jpeg',
+    });
     const backOkRes = await request(app)
       .patch(`/api/sos/${sosId}/media/backImage`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: 'success', storageRef: 'sos/back/abc123.jpg' });
+      .send({ status: 'success', storageRef: backStorageRef });
     expect(backOkRes.status).toBe(200);
     expect(backOkRes.body.data.sos.components.backImage.status).toBe(COMPONENT_STATUS.SUCCESS);
     // The earlier front-image failure is untouched by the back-image success.
@@ -611,10 +618,16 @@ describe('Live location', () => {
     const { token } = await createUserAndLogin({ collectionId: collection._id });
     const sosId = await createActiveSos(token);
 
+    const backStorageRef = await storageProvider.store({
+      buffer: Buffer.from('back-image'),
+      folder: `sos/${sosId}/back`,
+      originalFilename: 'back.jpg',
+      contentType: 'image/jpeg',
+    });
     await request(app)
       .patch(`/api/sos/${sosId}/media/backImage`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ status: 'success', storageRef: 'sos/back/xyz.jpg' });
+      .send({ status: 'success', storageRef: backStorageRef });
     await request(app).post(`/api/sos/${sosId}/live-location/start`).set('Authorization', `Bearer ${token}`);
     await request(app).post(`/api/sos/${sosId}/live-location/stop`).set('Authorization', `Bearer ${token}`);
 
