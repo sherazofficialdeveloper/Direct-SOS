@@ -44,7 +44,7 @@ async function ensureEnforixOrganization() {
           isReservedAdmin: true,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   } catch (err) {
     if (err?.code === 11000) {

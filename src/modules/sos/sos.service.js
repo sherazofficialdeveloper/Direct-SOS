@@ -70,7 +70,7 @@ async function activateSosIfPending({ sosId, dispatch = true }) {
     const activated = await Sos.findOneAndUpdate(
     { _id: sosId, status: SOS_STATUS.PENDING },
     { $set: { status: SOS_STATUS.ACTIVE, activatedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
     if (activated && dispatch) {
     await dispatchService.dispatchSos(activated);
@@ -145,7 +145,7 @@ async function activateSosIfDue(sos) {
   const activated = await Sos.findOneAndUpdate(
     { _id: sos._id, status: SOS_STATUS.PENDING },
     { $set: { status: SOS_STATUS.ACTIVE, activatedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!activated) {
@@ -641,7 +641,7 @@ async function cancelSos(id, reqUser) {
   const updated = await Sos.findOneAndUpdate(
     { _id: id, status: SOS_STATUS.PENDING },
     { $set: { status: SOS_STATUS.CANCELLED, cancelledAt: new Date(), cancelledBy: reqUser.id } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {
@@ -691,7 +691,7 @@ async function deactivateSos(id, reqUser) {
   const updated = await Sos.findOneAndUpdate(
     { _id: id, status: SOS_STATUS.ACTIVE },
     { $set: { status: SOS_STATUS.DEACTIVATED, deactivatedAt: new Date(), deactivatedBy: reqUser.id } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {
@@ -727,7 +727,7 @@ async function resolveSos(id, reqUser) {
   const updated = await Sos.findOneAndUpdate(
     { _id: id, status: SOS_STATUS.ACTIVE },
     { $set: { status: SOS_STATUS.RESOLVED, resolvedAt: new Date(), resolvedBy: reqUser.id } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {
@@ -960,7 +960,7 @@ async function startLiveLocation(id, reqUser) {
         'liveLocation.expiresAt': expiresAt,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {

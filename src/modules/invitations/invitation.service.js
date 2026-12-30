@@ -541,7 +541,7 @@ async function acceptInvitation(payload, reqMeta = {}) {
         acceptedAt: new Date(),
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!claimed) {
     throw ApiError.conflict('This invitation has already been accepted or invalidated');

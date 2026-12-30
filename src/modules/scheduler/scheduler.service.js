@@ -78,7 +78,7 @@ async function claimNextDueJob() {
   return ScheduledJob.findOneAndUpdate(
     { status: ScheduledJob.JOB_STATUS.PENDING, runAt: { $lte: new Date() } },
     { $set: { status: ScheduledJob.JOB_STATUS.PROCESSING } },
-    { new: true, sort: { runAt: 1 } }
+    { returnDocument: 'after', sort: { runAt: 1 } }
   );
 }
 

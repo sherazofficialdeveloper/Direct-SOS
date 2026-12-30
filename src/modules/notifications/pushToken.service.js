@@ -14,7 +14,7 @@ async function registerToken(userId, { token, platform }) {
   return PushToken.findOneAndUpdate(
     { token },
     { $set: { userId, platform, lastSeenAt: new Date() } },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 }
 

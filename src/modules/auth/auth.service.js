@@ -358,7 +358,7 @@ async function verifyMfaEnrollment(reqUser, code) {
         'mfa.enabledAt': new Date(),
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) {
     throw ApiError.badRequest('No pending MFA enrollment found');
@@ -585,7 +585,7 @@ async function verifyMfaChallenge(mfaChallengeToken, code, deviceInfo = null) {
           ],
         },
         { $set: { 'mfa.lastTotpStep': totpCheck.step } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       codeValid = Boolean(claimed);
     }
@@ -671,7 +671,7 @@ async function disableMfa(reqUser, password, code) {
           ],
         },
         { $set: { 'mfa.lastTotpStep': totpCheck.step } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       codeValid = Boolean(claimed);
     }
@@ -896,7 +896,7 @@ async function resetPassword({ email: emailInput, otp: otpInput, newPassword }) 
       expiresAt: { $gt: new Date() },
     },
     {$set: {usedAt: new Date()}},
-    {new: true},
+    {returnDocument: 'after'},
   );
   if (!consumed) throw ApiError.badRequest('This OTP is invalid or has expired');
 

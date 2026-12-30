@@ -94,7 +94,7 @@ async function sendTrackedEmail({
       $set: { status: EMAIL_STATUSES.SENDING, provider: providerName },
       $inc: { attemptCount: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimed) {

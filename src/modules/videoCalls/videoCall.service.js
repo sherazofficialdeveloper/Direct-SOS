@@ -479,7 +479,7 @@ async function advanceCallForwarding({ videoCallId, attemptIndex, reason = 'time
         forwardingReason: reason,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimed) {
@@ -569,7 +569,7 @@ async function acceptVideoCall(videoCallId, reqUser, { attemptIndex } = {}) {
         [`attempts.${idx}.recipientUid`]: recipientUid,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!accepted) {

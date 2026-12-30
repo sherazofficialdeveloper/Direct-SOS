@@ -517,7 +517,7 @@ async function approvePermanentDeletion(id, note = '', reqUser, { isRetry = fals
       },
       ...(isRetry ? { $inc: { retryCount: 1 } } : {}),
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!locked) {
