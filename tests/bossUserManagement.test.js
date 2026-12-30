@@ -245,11 +245,20 @@ describe('Admin Panel User Management & Add Boss Feature', () => {
     const listedIds = (colRes.body.data.collections || []).map((c) => String(c._id || c.id));
     expect(listedIds).toContain(col._id.toString());
 
-    // People Leaders cannot delete groups
+    // People Leaders can soft-delete their authorized group (never permanently delete)
     const delColRes = await request(app)
       .delete(`/api/collections/${col._id}`)
-      .set('Authorization', `Bearer ${bossToken}`);
-    expect(delColRes.status).toBe(403);
+      .set('Authorization', `Bearer ${bossToken}`)
+      .send({ mode: 'group_only', reason: 'People Leader soft delete' });
+    expect(delColRes.status).toBe(200);
+    const trashId = delColRes.body.data.trashEntry?.id;
+    expect(trashId).toBeTruthy();
+
+    const permDelDenied = await request(app)
+      .post(`/api/deletions/${trashId}/approve-delete`)
+      .set('Authorization', `Bearer ${bossToken}`)
+      .send({});
+    expect(permDelDenied.status).toBe(403);
   });
 
   test('5. Removing a user from a group does NOT delete their account', async () => {

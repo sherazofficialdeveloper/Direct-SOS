@@ -30,6 +30,7 @@ router.get('/:id', orgIdParamValidation, validateRequest, organizationController
 router.patch('/:id', authorize(ROLES.ADMIN), updateOrganizationValidation, validateRequest, organizationController.updateOrganization);
 router.patch('/:id/status', authorize(ROLES.ADMIN), updateOrganizationStatusValidation, validateRequest, organizationController.setOrganizationStatus);
 router.patch('/:id/features', authorize(ROLES.ADMIN), updateOrganizationFeaturesValidation, validateRequest, organizationController.updateOrganizationFeatures);
+router.delete('/:id', authorize(ROLES.ADMIN), orgIdParamValidation, validateRequest, organizationController.deleteOrganization);
 
 module.exports = router;
 

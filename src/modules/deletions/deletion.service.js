@@ -42,6 +42,8 @@ function getLeaderPermittedGroupIds(reqUser) {
 
 async function loadTargetRecord(recordType, recordId) {
   switch (recordType) {
+    case DELETION_RECORD_TYPES.ORGANIZATION:
+      return Organization.findById(recordId);
     case DELETION_RECORD_TYPES.USER:
       return User.findById(recordId);
     case DELETION_RECORD_TYPES.GROUP:
@@ -64,6 +66,8 @@ async function loadTargetRecord(recordType, recordId) {
 function buildRecordLabel(recordType, record) {
   if (!record) return 'Deleted Record';
   switch (recordType) {
+    case DELETION_RECORD_TYPES.ORGANIZATION:
+      return `${record.name || 'Organization'}${record.code ? ` (${record.code})` : ''}`;
     case DELETION_RECORD_TYPES.USER:
       return record.username || record.email || String(record._id);
     case DELETION_RECORD_TYPES.GROUP:
@@ -86,6 +90,23 @@ function buildRecordLabel(recordType, record) {
 async function computeDependenciesSummary(recordType, record) {
   if (!record) return {};
   const id = record._id;
+  if (recordType === DELETION_RECORD_TYPES.ORGANIZATION) {
+    const [groupCount, userCount, sosCount, checkInCount, yellowCount] = await Promise.all([
+      Collection.countDocuments({ organizationId: id }),
+      User.countDocuments({ organizationId: id }),
+      Sos.countDocuments({ organizationId: id }),
+      CheckIn.countDocuments({ organizationId: id }),
+      YellowCode.countDocuments({ organizationId: id }),
+    ]);
+    return {
+      groupsAffected: groupCount,
+      usersAffected: userCount,
+      sosAffected: sosCount,
+      checkInsAffected: checkInCount,
+      yellowCodesAffected: yellowCount,
+      auditLogsPreserved: true,
+    };
+  }
   if (recordType === DELETION_RECORD_TYPES.USER) {
     const [sosCount, checkInCount, welfareCount, notificationCount] = await Promise.all([
       Sos.countDocuments({ userId: id }),
@@ -330,8 +351,100 @@ async function restoreDeletionRequest(id, note = '', reqUser) {
   }
 
   const record = await loadTargetRecord(reqDoc.recordType, reqDoc.recordId);
-  if (record) {
+  const batchId = reqDoc.deletionBatchId || record?.deletionBatchId || null;
+
+  if (reqDoc.recordType === DELETION_RECORD_TYPES.ORGANIZATION && record) {
+    const clearFields = {
+      isDeleted: false,
+      pendingDeletion: false,
+      deletedAt: null,
+      deletedBy: null,
+      deletedByRole: null,
+      deletionReason: '',
+      deletionBatchId: null,
+      deletionType: null,
+    };
+    await Organization.updateOne(
+      { _id: record._id },
+      { $set: { ...clearFields, status: 'active' } }
+    );
+    if (batchId) {
+      await Promise.all([
+        Collection.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: clearFields }),
+        User.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: { ...clearFields, status: 'active' } }),
+        Sos.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: clearFields }),
+      ]);
+    }
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.GROUP && record) {
+    const clearFields = {
+      isDeleted: false,
+      pendingDeletion: false,
+      deletedAt: null,
+      deletedBy: null,
+      deletedByRole: null,
+      deletionReason: '',
+      deletionBatchId: null,
+      deletionType: null,
+    };
+    await Collection.updateOne({ _id: record._id }, { $set: clearFields });
+    if (reqDoc.deletionType === 'group_and_users' && batchId) {
+      const batchUsers = await User.find({ deletionBatchId: batchId, isDeleted: true });
+      for (const u of batchUsers) {
+        const emailConflict = u.email
+          ? await User.findOne({ _id: { $ne: u._id }, email: u.email, deletedAt: null, isDeleted: { $ne: true } }).lean()
+          : null;
+        const usernameConflict = u.username
+          ? await User.findOne({ _id: { $ne: u._id }, username: u.username, deletedAt: null, isDeleted: { $ne: true } }).lean()
+          : null;
+        if (!emailConflict && !usernameConflict) {
+          u.isDeleted = false;
+          u.pendingDeletion = false;
+          u.status = 'active';
+          u.deletedAt = null;
+          u.deletedBy = null;
+          u.deletedByRole = null;
+          u.deletionReason = '';
+          u.deletionBatchId = null;
+          u.deletionType = null;
+          if (!u.collectionId) u.collectionId = record._id;
+          await u.save();
+        }
+      }
+    }
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.USER && record) {
+    const emailConflict = record.email
+      ? await User.findOne({ _id: { $ne: record._id }, email: record.email, deletedAt: null, isDeleted: { $ne: true } }).lean()
+      : null;
+    const usernameConflict = record.username
+      ? await User.findOne({ _id: { $ne: record._id }, username: record.username, deletedAt: null, isDeleted: { $ne: true } }).lean()
+      : null;
+    if (emailConflict || usernameConflict) {
+      throw ApiError.conflict('Cannot restore user because another active account uses the same username or email');
+    }
+    record.isDeleted = false;
     record.pendingDeletion = false;
+    record.status = 'active';
+    record.deletedAt = null;
+    record.deletedBy = null;
+    record.deletedByRole = null;
+    record.deletionReason = '';
+    record.deletionBatchId = null;
+    record.deletionType = null;
+    await record.save();
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.SOS && record) {
+    record.isDeleted = false;
+    record.pendingDeletion = false;
+    record.deletedAt = null;
+    record.deletedBy = null;
+    record.deletedByRole = null;
+    record.deletionReason = '';
+    record.deletionBatchId = null;
+    record.deletionType = null;
+    await record.save();
+  } else if (record) {
+    record.pendingDeletion = false;
+    if ('isDeleted' in record) record.isDeleted = false;
+    if ('deletedAt' in record) record.deletedAt = null;
     await record.save();
   }
 
@@ -375,8 +488,100 @@ async function rejectDeletionRequest(id, note = '', reqUser) {
   }
 
   const record = await loadTargetRecord(reqDoc.recordType, reqDoc.recordId);
-  if (record) {
+  const batchId = reqDoc.deletionBatchId || record?.deletionBatchId || null;
+
+  if (reqDoc.recordType === DELETION_RECORD_TYPES.ORGANIZATION && record) {
+    const clearFields = {
+      isDeleted: false,
+      pendingDeletion: false,
+      deletedAt: null,
+      deletedBy: null,
+      deletedByRole: null,
+      deletionReason: '',
+      deletionBatchId: null,
+      deletionType: null,
+    };
+    await Organization.updateOne(
+      { _id: record._id },
+      { $set: { ...clearFields, status: 'active' } }
+    );
+    if (batchId) {
+      await Promise.all([
+        Collection.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: clearFields }),
+        User.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: { ...clearFields, status: 'active' } }),
+        Sos.updateMany({ organizationId: record._id, deletionBatchId: batchId }, { $set: clearFields }),
+      ]);
+    }
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.GROUP && record) {
+    const clearFields = {
+      isDeleted: false,
+      pendingDeletion: false,
+      deletedAt: null,
+      deletedBy: null,
+      deletedByRole: null,
+      deletionReason: '',
+      deletionBatchId: null,
+      deletionType: null,
+    };
+    await Collection.updateOne({ _id: record._id }, { $set: clearFields });
+    if (reqDoc.deletionType === 'group_and_users' && batchId) {
+      const batchUsers = await User.find({ deletionBatchId: batchId, isDeleted: true });
+      for (const u of batchUsers) {
+        const emailConflict = u.email
+          ? await User.findOne({ _id: { $ne: u._id }, email: u.email, deletedAt: null, isDeleted: { $ne: true } }).lean()
+          : null;
+        const usernameConflict = u.username
+          ? await User.findOne({ _id: { $ne: u._id }, username: u.username, deletedAt: null, isDeleted: { $ne: true } }).lean()
+          : null;
+        if (!emailConflict && !usernameConflict) {
+          u.isDeleted = false;
+          u.pendingDeletion = false;
+          u.status = 'active';
+          u.deletedAt = null;
+          u.deletedBy = null;
+          u.deletedByRole = null;
+          u.deletionReason = '';
+          u.deletionBatchId = null;
+          u.deletionType = null;
+          if (!u.collectionId) u.collectionId = record._id;
+          await u.save();
+        }
+      }
+    }
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.USER && record) {
+    const emailConflict = record.email
+      ? await User.findOne({ _id: { $ne: record._id }, email: record.email, deletedAt: null, isDeleted: { $ne: true } }).lean()
+      : null;
+    const usernameConflict = record.username
+      ? await User.findOne({ _id: { $ne: record._id }, username: record.username, deletedAt: null, isDeleted: { $ne: true } }).lean()
+      : null;
+    if (emailConflict || usernameConflict) {
+      throw ApiError.conflict('Cannot restore user because another active account uses the same username or email');
+    }
+    record.isDeleted = false;
     record.pendingDeletion = false;
+    record.status = 'active';
+    record.deletedAt = null;
+    record.deletedBy = null;
+    record.deletedByRole = null;
+    record.deletionReason = '';
+    record.deletionBatchId = null;
+    record.deletionType = null;
+    await record.save();
+  } else if (reqDoc.recordType === DELETION_RECORD_TYPES.SOS && record) {
+    record.isDeleted = false;
+    record.pendingDeletion = false;
+    record.deletedAt = null;
+    record.deletedBy = null;
+    record.deletedByRole = null;
+    record.deletionReason = '';
+    record.deletionBatchId = null;
+    record.deletionType = null;
+    await record.save();
+  } else if (record) {
+    record.pendingDeletion = false;
+    if ('isDeleted' in record) record.isDeleted = false;
+    if ('deletedAt' in record) record.deletedAt = null;
     await record.save();
   }
 
@@ -408,7 +613,53 @@ async function rejectDeletionRequest(id, note = '', reqUser) {
 async function executeEntityPermanentDeletion(recordType, record) {
   const id = record._id;
   switch (recordType) {
+    case DELETION_RECORD_TYPES.ORGANIZATION: {
+      if (record.isReservedAdmin || /^enforix$/i.test(String(record.name || '')) || String(record.code || '').toUpperCase() === 'ENFORIX') {
+        throw ApiError.forbidden('The reserved Enforix Admin organization cannot be permanently deleted');
+      }
+      const orgSos = await Sos.find({ organizationId: id }).select('_id').lean();
+      const orgSosIds = orgSos.map((s) => s._id);
+      const [liveLocRes, sosRes, groupRes, userRes, checkInRes, welfareRes, yellowRes, notifRes] = await Promise.all([
+        orgSosIds.length ? LiveLocationUpdate.deleteMany({ sosId: { $in: orgSosIds } }) : { deletedCount: 0 },
+        Sos.deleteMany({ organizationId: id }),
+        Collection.deleteMany({ organizationId: id }),
+        User.deleteMany({ organizationId: id }),
+        CheckIn.deleteMany({ organizationId: id }),
+        WelfareCheckCycle.deleteMany({ organizationId: id }),
+        YellowCode.deleteMany({ organizationId: id }),
+        Notification.deleteMany({ organizationId: id }),
+      ]);
+      await PushToken.deleteMany({ organizationId: id });
+      await Device.deleteMany({ organizationId: id });
+      await Organization.deleteOne({ _id: id });
+      return {
+        deletedCollection: 'organizations',
+        deletedId: String(id),
+        deletedSos: sosRes.deletedCount || 0,
+        deletedLiveLocationUpdates: liveLocRes.deletedCount || 0,
+        deletedGroups: groupRes.deletedCount || 0,
+        deletedUsers: userRes.deletedCount || 0,
+        deletedCheckIns: checkInRes.deletedCount || 0,
+        deletedWelfareCycles: welfareRes.deletedCount || 0,
+        deletedYellowCodes: yellowRes.deletedCount || 0,
+        deletedNotifications: notifRes.deletedCount || 0,
+        preservedRelations: ['auditLogs'],
+      };
+    }
     case DELETION_RECORD_TYPES.USER: {
+      await Sos.updateMany(
+        { userId: id, creatorSnapshot: null },
+        {
+          $set: {
+            creatorSnapshot: {
+              username: record.username || null,
+              name: record.username || record.email || 'Deleted User',
+              role: record.role || 'user',
+              mobileNumber: record.mobileNumber || null,
+            },
+          },
+        }
+      );
       await PushToken.deleteMany({ userId: id });
       await Device.updateMany(
         { 'associatedUsers.userId': id },
@@ -422,6 +673,10 @@ async function executeEntityPermanentDeletion(recordType, record) {
       };
     }
     case DELETION_RECORD_TYPES.GROUP: {
+      await Sos.updateMany(
+        { collectionId: id, groupSnapshot: null },
+        { $set: { groupSnapshot: { name: record.name || 'Deleted Group', type: record.type || null } } }
+      );
       await User.updateMany(
         { 'groupMemberships.collectionId': id },
         { $pull: { groupMemberships: { collectionId: id } } }
@@ -430,6 +685,26 @@ async function executeEntityPermanentDeletion(recordType, record) {
       for (const u of affectedUsers) {
         u.collectionId = u.groupMemberships?.length ? u.groupMemberships[0].collectionId : null;
         await u.save();
+      }
+      if (record.deletionType === 'group_and_users' && record.deletionBatchId) {
+        const batchUsers = await User.find({ deletionBatchId: record.deletionBatchId, isDeleted: true });
+        for (const bu of batchUsers) {
+          await Sos.updateMany(
+            { userId: bu._id, creatorSnapshot: null },
+            {
+              $set: {
+                creatorSnapshot: {
+                  username: bu.username || null,
+                  name: bu.username || bu.email || 'Deleted User',
+                  role: bu.role || 'user',
+                  mobileNumber: bu.mobileNumber || null,
+                },
+              },
+            }
+          );
+          await PushToken.deleteMany({ userId: bu._id });
+        }
+        await User.deleteMany({ deletionBatchId: record.deletionBatchId, isDeleted: true });
       }
       await Collection.deleteOne({ _id: id });
       return {

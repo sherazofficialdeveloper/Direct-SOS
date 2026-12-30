@@ -42,10 +42,19 @@ const getCollection = asyncHandler(async (req, res) => {
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Collection retrieved', data: { collection } });
 });
 
+const getCollectionDeletionImpact = asyncHandler(async (req, res) => {
+  await collectionService.getCollectionById(req.params.id, req.user);
+  const { getCollectionDeletionImpact: computeImpact } = require('../deletions/softDelete.service');
+  const impact = await computeImpact(req.params.id, req.user);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Group deletion impact calculated', data: impact });
+});
+
 const deleteCollection = asyncHandler(async (req, res) => {
   await collectionService.getCollectionById(req.params.id, req.user);
-  await collectionService.deleteCollection(req.params.id);
-  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Collection deleted', data: {} });
+  const mode = req.body?.mode || req.query?.mode || 'group_only';
+  const reason = req.body?.reason || req.query?.reason || '';
+  const result = await collectionService.deleteCollection(req.params.id, { mode, reason, reqUser: req.user });
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Group soft deleted', data: result });
 });
 
 const updateCollection = asyncHandler(async (req, res) => {
@@ -81,4 +90,4 @@ const removeCollectionUser = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createCollection, listCollections, getMyCollections, getCollection, updateCollection, deleteCollection, listCollectionUsers, removeCollectionUser };
+module.exports = { createCollection, listCollections, getMyCollections, getCollection, updateCollection, getCollectionDeletionImpact, deleteCollection, listCollectionUsers, removeCollectionUser };

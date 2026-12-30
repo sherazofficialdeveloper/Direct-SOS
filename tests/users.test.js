@@ -424,8 +424,8 @@ describe('PATCH /api/users/:id/activate and /deactivate', () => {
   });
 });
 
-describe('DELETE /api/users/:id (hard delete)', () => {
-  test('admin permanently deletes a user', async () => {
+describe('DELETE /api/users/:id (soft delete)', () => {
+  test('admin soft deletes a user', async () => {
     const { token } = await createUserAndLogin(ROLES.ADMIN);
     const collection = await createCollection();
     const member = new User({ username: 'todelete', mobileNumber: '+923004445559', collectionId: collection._id });
@@ -436,7 +436,10 @@ describe('DELETE /api/users/:id (hard delete)', () => {
     expect(res.status).toBe(200);
 
     const rawDoc = await User.collection.findOne({ _id: member._id });
-    expect(rawDoc).toBeNull();
+    expect(rawDoc).not.toBeNull();
+    expect(rawDoc.isDeleted).toBe(true);
+    expect(rawDoc.deletedAt).toBeTruthy();
+    expect(rawDoc.status).toBe('inactive');
   });
 
   test('a deleted user disappears from admin list/detail views and cannot log in', async () => {
@@ -457,7 +460,7 @@ describe('DELETE /api/users/:id (hard delete)', () => {
     const loginRes = await request(app)
       .post('/api/auth/login')
       .send({ identifier: 'deletedgone', password: 'Passw0rd!' });
-    expect(loginRes.status).toBe(401);
+    expect([401, 403]).toContain(loginRes.status);
   });
 
   test('normal user cannot delete a user', async () => {

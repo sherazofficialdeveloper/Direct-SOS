@@ -157,8 +157,8 @@ async function createCollection({ type, name, emergencyCallNumber, organizationI
 async function listCollections(query = {}, reqUser = null) {
   const { page, limit, skip } = parsePagination(query);
   const filter = reqUser
-    ? { ...buildOrganizationFilter(resolveTenantScope(reqUser, query.organizationId)), pendingDeletion: { $ne: true } }
-    : { pendingDeletion: { $ne: true } };
+    ? { ...buildOrganizationFilter(resolveTenantScope(reqUser, query.organizationId)), pendingDeletion: { $ne: true }, isDeleted: { $ne: true }, deletedAt: null }
+    : { pendingDeletion: { $ne: true }, isDeleted: { $ne: true }, deletedAt: null };
   if (!reqUser && query.organizationId) filter.organizationId = query.organizationId;
   if (query.type) filter.type = query.type;
   if (query.search) filter.name = { $regex: escapeRegex(query.search), $options: 'i' };
@@ -192,7 +192,7 @@ async function listCollections(query = {}, reqUser = null) {
 
 async function getCollectionById(id, reqUser = null) {
   const collection = await Collection.findById(id);
-  if (!collection) {
+  if (!collection || collection.isDeleted || collection.deletedAt) {
     throw ApiError.notFound('Collection not found');
   }
   if (reqUser) {
@@ -216,27 +216,9 @@ async function getCollectionById(id, reqUser = null) {
   return collection;
 }
 
-async function deleteCollection(id) {
-  const collection = await getCollectionById(id);
-
-  // Removing/deleting a group must NOT delete user accounts.
-  // Pull this group membership from all users and re-assign primary collectionId
-  // to their next assigned group or null if none remain.
-  await User.updateMany(
-    { 'groupMemberships.collectionId': collection._id },
-    { $pull: { groupMemberships: { collectionId: collection._id } } }
-  );
-
-  const affectedUsers = await User.find({ collectionId: collection._id });
-  for (const user of affectedUsers) {
-    user.collectionId = user.groupMemberships && user.groupMemberships.length > 0
-      ? user.groupMemberships[0].collectionId
-      : null;
-    await user.save();
-  }
-
-  await Collection.deleteOne({ _id: collection._id });
-  return null;
+async function deleteCollection(id, { mode = 'group_only', reason = '', reqUser = null } = {}) {
+  const { softDeleteCollection } = require('../deletions/softDelete.service');
+  return softDeleteCollection(id, { mode, reason, reqUser });
 }
 
 async function removeCollectionUser(collectionId, userId) {

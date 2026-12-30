@@ -752,23 +752,53 @@ async function resolveSos(id, reqUser) {
   return updated;
 }
 
-async function deleteSos(id, reqUser) {
-  if (!isAdmin(reqUser)) {
-    throw ApiError.forbidden('Only an admin can delete an SOS');
+async function deleteSos(id, reqUser, reason = '') {
+  if (!isAdmin(reqUser) && reqUser.role !== ROLES.PEOPLE_LEADER) {
+    throw ApiError.forbidden('Only an admin or people leader can delete an SOS');
   }
   const sos = await getSosOrThrow(id);
+  assertSameOrganization(reqUser, sos.organizationId);
   if (sos.legalHold) {
     throw ApiError.forbidden('This SOS incident is under legal hold and cannot be deleted');
   }
   if (sos.liveLocation?.status === LIVE_LOCATION_STATUS.ACTIVE) {
     await stopLiveLocationInternal(id, LIVE_LOCATION_STATUS.STOPPED_SOS_DEACTIVATED);
   }
+  const crypto = require('crypto');
+  const deletionBatchId = crypto.randomUUID();
+  const now = new Date();
+  const trimmedReason = String(reason || 'SOS soft deleted').trim();
+  const { upsertTrashEntry } = require('../deletions/softDelete.service');
+  const { DELETION_RECORD_TYPES } = require('../deletions/deletionRequest.model');
+
   await Promise.all([
     Sos.updateOne(
       { _id: sos._id },
-      { $set: { pendingDeletion: true, deletedAt: new Date(), deletedBy: reqUser.id } }
+      {
+        $set: {
+          isDeleted: true,
+          pendingDeletion: true,
+          deletedAt: now,
+          deletedBy: reqUser.id,
+          deletedByRole: reqUser.role,
+          deletionReason: trimmedReason,
+          deletionBatchId,
+          deletionType: 'sos_soft_delete',
+        },
+      }
     ),
     schedulerService.cancelJobsForSos(JOB_TYPE_LIVE_LOCATION_EXPIRY, id),
+    upsertTrashEntry({
+      organizationId: sos.organizationId || null,
+      reqUser,
+      recordType: DELETION_RECORD_TYPES.SOS,
+      recordId: sos._id,
+      recordLabel: `${sos.incidentType === 'assistant' ? 'Assistant SOS' : 'Primary SOS'} (${String(sos._id).slice(-6)})`,
+      reason: trimmedReason,
+      deletionBatchId,
+      deletionType: 'sos_soft_delete',
+      recordSnapshot: { incidentType: sos.incidentType, status: sos.status },
+    }),
     auditService.recordAuditEvent({
       actorId: reqUser.id,
       actorRole: reqUser.role,
@@ -777,7 +807,7 @@ async function deleteSos(id, reqUser) {
       targetResource: 'Sos',
       targetId: sos._id,
       outcome: 'success',
-      metadata: { softDeleted: true },
+      metadata: { softDeleted: true, deletionBatchId, reason: trimmedReason },
     }),
   ]);
   return sos;
@@ -940,15 +970,14 @@ async function uploadMedia(id, reqUser, componentName, file) {
 }
 async function startLiveLocation(id, reqUser) {
   const sos = await getOwnedSosOrThrow(id, reqUser, 'You do not have permission to start live location for this SOS');
-  await assertOrganizationFeature(sos.organizationId, 'sosLiveLocation');
+  await assertOrganizationFeature(sos.organizationId, 'locationTracking');
   await consentService.assertLocationTrackingConsent(sos.userId, sos.organizationId);
 
   if (sos.status !== SOS_STATUS.ACTIVE) {
     throw ApiError.conflict('Live location can only be started for an active SOS');
   }
-  await enforceLiveLocationExpiry(sos);
   if (sos.liveLocation.status === LIVE_LOCATION_STATUS.ACTIVE) {
-    return sos;
+    throw ApiError.conflict('Live location is already active for this SOS');
   }
 
   const now = new Date();
@@ -979,7 +1008,7 @@ async function startLiveLocation(id, reqUser) {
 /** Owner only. */
 async function pingLiveLocation(id, reqUser, { latitude, longitude, accuracy, capturedAt, source }) {
   const sos = await getOwnedSosOrThrow(id, reqUser, 'You do not have permission to update this SOS live location');
-  await assertOrganizationFeature(sos.organizationId, 'sosLiveLocation');
+  await assertOrganizationFeature(sos.organizationId, 'locationTracking');
   await consentService.assertLocationTrackingConsent(sos.userId, sos.organizationId);
   await enforceLiveLocationExpiry(sos);
 

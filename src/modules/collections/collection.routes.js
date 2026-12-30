@@ -22,7 +22,8 @@ router.get('/my', authorize(ROLES.USER, ROLES.PEOPLE_LEADER, ROLES.ADMIN), colle
 router.get('/', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionsValidation, validateRequest, collectionController.listCollections);
 router.get('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.getCollection);
 router.patch('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), updateCollectionValidation, validateRequest, collectionController.updateCollection);
-router.delete('/:id', authorize(ROLES.ADMIN), collectionIdParamValidation, validateRequest, collectionController.deleteCollection);
+router.get('/:id/deletion-impact', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.getCollectionDeletionImpact);
+router.delete('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.deleteCollection);
 router.get('/:id/users', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionUsersValidation, validateRequest, collectionController.listCollectionUsers);
 router.delete('/:id/users/:userId', authorize(ROLES.ADMIN), removeCollectionUserValidation, validateRequest, collectionController.removeCollectionUser);
 

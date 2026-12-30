@@ -122,6 +122,16 @@ const getUnassignedSummary = asyncHandler(async (req, res) => {
   });
 });
 
+const deleteOrganization = asyncHandler(async (req, res) => {
+  const reason = req.body?.reason || req.query?.reason || '';
+  const result = await organizationService.deleteOrganization(req.params.id, req.user, reason);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Organization soft deleted',
+    data: result,
+  });
+});
+
 module.exports = {
   listPublicOrganizations,
   lookupPublicOrganization,
@@ -135,5 +145,6 @@ module.exports = {
   getOrganizationFeatureStatus,
   bulkUpdateOrganizationFeatures,
   getUnassignedSummary,
+  deleteOrganization,
 };
 

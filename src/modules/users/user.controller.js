@@ -106,8 +106,9 @@ const deactivateUser = asyncHandler(async (req, res) => {
 });
 
 const deleteUser = asyncHandler(async (req, res) => {
-  await userService.deleteUser(req.params.id);
-  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'User deleted', data: null });
+  const reason = req.body?.reason || req.query?.reason || '';
+  const result = await userService.deleteUser(req.params.id, req.user, reason);
+  ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'User soft deleted', data: result });
 });
 
 module.exports = {

@@ -198,6 +198,10 @@ const sosSchema = new Schema(
         },
       ],
     },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+    },
     pendingDeletion: {
       type: Boolean,
       default: false,
@@ -209,6 +213,30 @@ const sosSchema = new Schema(
     deletedBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',
+      default: null,
+    },
+    deletedByRole: {
+      type: String,
+      default: null,
+    },
+    deletionReason: {
+      type: String,
+      default: '',
+    },
+    deletionBatchId: {
+      type: String,
+      default: null,
+    },
+    deletionType: {
+      type: String,
+      default: null,
+    },
+    creatorSnapshot: {
+      type: Schema.Types.Mixed,
+      default: null,
+    },
+    groupSnapshot: {
+      type: Schema.Types.Mixed,
       default: null,
     },
     legalHold: {

@@ -588,10 +588,9 @@ function deactivateUser(id, actorUser = null) {
  * it cannot be fetched, edited, reactivated, or deleted again through
  * this API.
  */
-async function deleteUser(id) {
-  const user = await getUserById(id);
-  await User.deleteOne({ _id: user._id });
-  return null;
+async function deleteUser(id, reqUser = null, reason = '') {
+  const { softDeleteUser } = require('../deletions/softDelete.service');
+  return softDeleteUser(id, { reason, reqUser });
 }
 
 module.exports = {

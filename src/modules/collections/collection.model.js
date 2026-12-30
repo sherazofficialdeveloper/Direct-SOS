@@ -72,6 +72,35 @@ const collectionSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    deletedByRole: {
+      type: String,
+      default: null,
+    },
+    deletionReason: {
+      type: String,
+      default: '',
+    },
+    deletionBatchId: {
+      type: String,
+      default: null,
+    },
+    deletionType: {
+      type: String,
+      default: null,
+    },
     legalHold: {
       type: Boolean,
       default: false,

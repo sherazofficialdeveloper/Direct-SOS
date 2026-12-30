@@ -13,6 +13,7 @@ const DELETION_STATUS = Object.freeze({
 });
 
 const DELETION_RECORD_TYPES = Object.freeze({
+  ORGANIZATION: 'organization',
   USER: 'user',
   GROUP: 'group',
   SOS: 'sos',
@@ -127,6 +128,18 @@ const deletionRequestSchema = new Schema(
     },
     completedAt: {
       type: Date,
+      default: null,
+    },
+    deletionBatchId: {
+      type: String,
+      default: null,
+    },
+    deletionType: {
+      type: String,
+      default: null,
+    },
+    cascadeSummary: {
+      type: Schema.Types.Mixed,
       default: null,
     },
   },

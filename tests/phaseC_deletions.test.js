@@ -476,5 +476,80 @@ describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () =
       .set('Authorization', `Bearer ${leaderAToken}`);
     expect(leaderReportDenied.status).toBe(403);
   });
+
+  test('Global soft delete: User delete preserves SOS, Group Option A keeps users, Group Option B soft-deletes users while preserving SOS, Org cascade & Enforix protection', async () => {
+    const sosA = await Sos.create({
+      userId: userA._id,
+      collectionId: groupA._id,
+      organizationId: orgA.id,
+      incidentType: 'primary',
+      status: 'active',
+      emergencyToken: 'test-token-soft-del-1',
+      emergencyMessage: 'Test SOS emergency message',
+    });
+
+    // 1. User soft delete preserves SOS
+    const delUserRes = await request(app)
+      .delete(`/api/users/${userA._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Employee left' });
+    expect(delUserRes.status).toBe(200);
+    const softUser = await User.findById(userA._id).lean();
+    expect(softUser.isDeleted).toBe(true);
+    expect(softUser.status).toBe('inactive');
+    expect(await Sos.findById(sosA._id)).toBeTruthy();
+
+    // Restore userA for group tests
+    const userTrash = delUserRes.body.data.trashEntry;
+    const restoreUser = await request(app)
+      .post(`/api/deletions/${userTrash.id}/restore`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(restoreUser.status).toBe(200);
+    expect((await User.findById(userA._id)).isDeleted).toBe(false);
+
+    // 2. Group impact preview & Option A (group_only)
+    const impactRes = await request(app)
+      .get(`/api/collections/${groupA._id}/deletion-impact`)
+      .set('Authorization', `Bearer ${leaderAToken}`);
+    expect(impactRes.status).toBe(200);
+    expect(impactRes.body.data.preservedSosCount).toBe(1);
+
+    const delGroupOnly = await request(app)
+      .delete(`/api/collections/${groupA._id}`)
+      .set('Authorization', `Bearer ${leaderAToken}`)
+      .send({ mode: 'group_only', reason: 'Restructuring' });
+    expect(delGroupOnly.status).toBe(200);
+    expect((await Collection.findById(groupA._id)).isDeleted).toBe(true);
+    expect((await User.findById(userA._id)).isDeleted).toBe(false);
+    expect(await Sos.findById(sosA._id)).toBeTruthy();
+
+    // 3. Organization cascade soft delete & Enforix protection
+    const orgBSoft = await request(app)
+      .delete(`/api/organizations/${orgB.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Contract ended' });
+    expect(orgBSoft.status).toBe(200);
+    expect(orgBSoft.body.data.deletionBatchId).toBeTruthy();
+    expect((await User.findById(userB._id)).isDeleted).toBe(true);
+
+    // Enforix cannot be deleted
+    const enforix = await Organization.findOne({ isReservedAdmin: true }).lean();
+    if (enforix) {
+      const enforixDel = await request(app)
+        .delete(`/api/organizations/${enforix._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(enforixDel.status).toBe(403);
+    }
+
+    // Restore orgB restores only its batch
+    const orgTrash = orgBSoft.body.data.trashEntry;
+    const restoreOrgB = await request(app)
+      .post(`/api/deletions/${orgTrash.id}/restore`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(restoreOrgB.status).toBe(200);
+    expect((await User.findById(userB._id)).isDeleted).toBe(false);
+  });
 });
 

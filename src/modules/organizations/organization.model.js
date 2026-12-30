@@ -61,9 +61,6 @@ const organizationSchema = new Schema(
       locationTracking: {
         enabled: { type: Boolean, default: true },
       },
-      sosLiveLocation: {
-        enabled: { type: Boolean, default: true },
-      },
       consentManagement: {
         enabled: { type: Boolean, default: false },
       },
@@ -77,6 +74,39 @@ const organizationSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    deletedByRole: {
+      type: String,
+      default: null,
+    },
+    deletionReason: {
+      type: String,
+      default: '',
+    },
+    deletionBatchId: {
+      type: String,
+      default: null,
+    },
+    deletionType: {
+      type: String,
+      default: null,
+    },
+    pendingDeletion: {
+      type: Boolean,
+      default: false,
     },
   },
   {
