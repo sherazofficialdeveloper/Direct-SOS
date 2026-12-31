@@ -105,7 +105,7 @@ const emergencyLinkBaseUrl =
 const env = {
   nodeEnv,
   port: parsePositiveInteger(process.env.PORT, nodeEnv === 'test' ? 5000 : 8000),
-  appName: process.env.APP_NAME || 'Dot SOS Backend',
+  appName: process.env.APP_NAME || 'dot SOS Backend',
   clientOrigin: nodeEnv === 'test' ? '*' : (clientOrigins[0] || '*'),
   clientOrigins,
 
@@ -202,7 +202,7 @@ const env = {
     webPortalUrl: process.env.WEB_PORTAL_URL || appUniversalBaseUrl,
     playStoreUrl: process.env.PLAY_STORE_URL || undefined,
     appStoreUrl: process.env.APP_STORE_URL || undefined,
-    androidPackage: 'com.directsos.app',
+    androidPackage: 'com.dotsos.app',
   },
 
   agora: {

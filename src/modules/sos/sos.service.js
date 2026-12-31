@@ -604,7 +604,7 @@ async function getSosReports(query, reqUser) {
       generatedAt: new Date().toISOString(),
       generatedBy: {
         id: String(reqUser.id || reqUser._id),
-        username: reqUser.username || 'Dot SOS User',
+        username: reqUser.username || 'dot SOS User',
         role: reqUser.role,
         mobileNumber: reqUser.mobileNumber || null,
         email: reqUser.email || null,

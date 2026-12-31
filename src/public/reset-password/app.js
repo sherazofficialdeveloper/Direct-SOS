@@ -7,7 +7,7 @@
   var appLink = document.getElementById('open-app-link');
 
   if (token && appLink) {
-    appLink.href = 'directsos://reset-password?token=' + encodeURIComponent(token);
+    appLink.href = 'dotsos://reset-password?token=' + encodeURIComponent(token);
   }
 
   function showMessage(text, isError) {

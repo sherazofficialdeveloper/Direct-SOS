@@ -397,11 +397,11 @@ describe('Final Production Readiness Fixes', () => {
     const assetRes = await request(app).get('/.well-known/assetlinks.json');
     expect(assetRes.status).toBe(200);
     expect(Array.isArray(assetRes.body)).toBe(true);
-    expect(assetRes.body[0].target.package_name).toBe('com.directsos.app');
+    expect(assetRes.body[0].target.package_name).toBe('com.dotsos.app');
     expect(assetRes.body[0].target.sha256_cert_fingerprints[0]).toContain('34:A1:FD:9C');
 
     const resetRes = await request(app).get('/reset-password?token=sample');
     expect(resetRes.status).toBe(200);
-    expect(resetRes.text).toContain('Reset Dot SOS Password');
+    expect(resetRes.text).toContain('Reset dot SOS Password');
   });
 });

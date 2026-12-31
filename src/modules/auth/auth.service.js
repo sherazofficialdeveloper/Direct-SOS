@@ -195,8 +195,8 @@ async function login(identifier, plainPassword, selectedRole, deviceInfo = null,
       const expiresAt = new Date(now.getTime() + MFA_EMAIL_OTP_TTL_MS);
       await deliverEmailOtpOrThrow({
         user,
-        subject: 'Dot SOS Sign-In Verification Code',
-        heading: 'Use this one-time verification code to complete your Dot SOS sign-in:',
+        subject: 'dot SOS Sign-In Verification Code',
+        heading: 'Use this one-time verification code to complete your dot SOS sign-in:',
         code: otp,
         note: 'This code expires in 10 minutes and can only be used once.',
       });
@@ -387,9 +387,9 @@ async function enableEmailMfa(reqUser) {
 
   const delivery = await emailProvider.send({
     to: user.email,
-    subject: 'Dot SOS Email Two-Factor Authentication Enabled',
-    text: 'Email OTP two-factor authentication has been enabled on your Dot SOS account. Every sign-in will now require a one-time code sent to this email address.',
-    html: '<p>Email OTP two-factor authentication has been enabled on your Dot SOS account.</p><p>Every sign-in will now require a one-time code sent to this email address.</p>',
+    subject: 'dot SOS Email Two-Factor Authentication Enabled',
+    text: 'Email OTP two-factor authentication has been enabled on your dot SOS account. Every sign-in will now require a one-time code sent to this email address.',
+    html: '<p>Email OTP two-factor authentication has been enabled on your dot SOS account.</p><p>Every sign-in will now require a one-time code sent to this email address.</p>',
   });
   if (delivery?.status === 'failed' || (process.env.NODE_ENV !== 'test' && delivery?.status === 'skipped')) {
     throw new ApiError(503, 'Unable to verify email delivery. Two-factor authentication was not enabled.');
@@ -461,8 +461,8 @@ async function resendMfaOtp(mfaChallengeToken) {
   const now = new Date();
   await deliverEmailOtpOrThrow({
     user,
-    subject: 'Dot SOS Sign-In Verification Code',
-    heading: 'Use this new one-time verification code to complete your Dot SOS sign-in:',
+    subject: 'dot SOS Sign-In Verification Code',
+    heading: 'Use this new one-time verification code to complete your dot SOS sign-in:',
     code: otp,
     note: 'This code expires in 10 minutes and can only be used once.',
   });
@@ -505,7 +505,7 @@ async function sendDisableMfaOtp(reqUser) {
   const now = new Date();
   await deliverEmailOtpOrThrow({
     user,
-    subject: 'Dot SOS Disable Two-Factor Authentication Code',
+    subject: 'dot SOS Disable Two-Factor Authentication Code',
     heading: 'Use this one-time code to confirm disabling Two-Factor Authentication:',
     code: otp,
     note: 'If you did not request this change, secure your account immediately.',
@@ -703,9 +703,9 @@ async function disableMfa(reqUser, password, code) {
   if (user.email) {
     void emailProvider.send({
       to: user.email,
-      subject: 'Dot SOS Two-Factor Authentication Disabled',
-      text: 'Two-factor authentication has been disabled on your Dot SOS account. If you did not authorize this change, reset your password immediately.',
-      html: '<p>Two-factor authentication has been disabled on your Dot SOS account.</p><p>If you did not authorize this change, reset your password immediately.</p>',
+      subject: 'dot SOS Two-Factor Authentication Disabled',
+      text: 'Two-factor authentication has been disabled on your dot SOS account. If you did not authorize this change, reset your password immediately.',
+      html: '<p>Two-factor authentication has been disabled on your dot SOS account.</p><p>If you did not authorize this change, reset your password immediately.</p>',
     }).catch(() => {});
   }
 
@@ -796,9 +796,9 @@ async function requestPasswordReset(emailInput) {
     expiresAt,
   });
 
-  const subject = 'Dot SOS Password Reset OTP';
-  const body = `Hello ${user.fullName || user.username || 'User'},\n\nYour Dot SOS password reset verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, please ignore this email.`;
-  const html = `<p>Hello ${user.fullName || user.username || 'User'},</p><p>Your Dot SOS password reset verification code is:</p><h2 style="letter-spacing:4px;">${otp}</h2><p>This code expires in 10 minutes. If you did not request a password reset, please ignore this email.</p>`;
+  const subject = 'dot SOS Password Reset OTP';
+  const body = `Hello ${user.fullName || user.username || 'User'},\n\nYour dot SOS password reset verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request a password reset, please ignore this email.`;
+  const html = `<p>Hello ${user.fullName || user.username || 'User'},</p><p>Your dot SOS password reset verification code is:</p><h2 style="letter-spacing:4px;">${otp}</h2><p>This code expires in 10 minutes. If you did not request a password reset, please ignore this email.</p>`;
 
   await emailService.sendTrackedEmail({
     organizationId: user.organizationId || null,

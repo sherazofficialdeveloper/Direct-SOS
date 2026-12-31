@@ -142,7 +142,7 @@ async function softDeleteOrganization(orgId, { reason = '', reqUser }) {
       PushToken.deleteMany({ userId: { $in: orgUserIds } }),
       Device.updateMany(
         { 'associatedUsers.userId': { $in: orgUserIds } },
-        { $set: { status: 'inactive' } }
+        { $pull: { associatedUsers: { userId: { $in: orgUserIds } } } }
       ),
     ]);
   }
@@ -305,7 +305,7 @@ async function softDeleteCollection(collectionId, { mode = 'group_only', reason 
         PushToken.deleteMany({ userId: member._id }),
         Device.updateMany(
           { 'associatedUsers.userId': member._id },
-          { $set: { 'associatedUsers.$.status': 'inactive' } }
+          { $pull: { associatedUsers: { userId: member._id } } }
         ).catch(() => {}),
       ]);
     }
@@ -388,7 +388,7 @@ async function softDeleteUser(userId, { reason = '', reqUser }) {
     PushToken.deleteMany({ userId: user._id }),
     Device.updateMany(
       { 'associatedUsers.userId': user._id },
-      { $set: { status: 'inactive' } }
+      { $pull: { associatedUsers: { userId: user._id } } }
     ),
     user.email
       ? Invitation.updateMany(

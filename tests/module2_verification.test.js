@@ -264,7 +264,7 @@ describe('Module 2 Verification: Org Counts, Trends, SOS Feed, History, Check-In
   test('TOTP provisioning URI format and verification tolerance work with RFC 6238 tokens', () => {
     const secret = generateTotpSecret();
     const url = buildOtpAuthUrl({ label: 'alice@example.com', secret });
-    expect(url).toContain('otpauth://totp/Dot%20SOS:alice%40example.com?');
+    expect(url).toContain('otpauth://totp/dot%20SOS:alice%40example.com?');
     expect(url).toContain(`secret=${secret}`);
     const code = generateTotpCode(secret);
     expect(verifyTotpCode(secret, code)).toBe(true);

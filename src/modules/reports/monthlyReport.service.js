@@ -664,7 +664,7 @@ async function retryMonthlyReportDelivery(reportId, reqUser) {
   await deliverMonthlyReport({
     report,
     recipientEmail,
-    orgName: org?.name || 'Dot SOS',
+    orgName: org?.name || 'dot SOS',
     workbookBuffer,
   });
 

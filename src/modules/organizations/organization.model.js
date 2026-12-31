@@ -59,7 +59,7 @@ const organizationSchema = new Schema(
         enabled: { type: Boolean, default: false },
       },
       locationTracking: {
-        enabled: { type: Boolean, default: true },
+        enabled: { type: Boolean, default: false },
       },
       consentManagement: {
         enabled: { type: Boolean, default: false },

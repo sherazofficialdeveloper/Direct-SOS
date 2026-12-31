@@ -49,7 +49,7 @@ function getLeaderPermittedGroupIds(reqUser) {
 
 function buildInvitationEmailContent({ organizationName, intendedRole, rawToken, expiresAt, fullName }) {
   const universalUrl = `${String(env.appLinks.universalBaseUrl).replace(/\/$/, '')}/invite?token=${encodeURIComponent(rawToken)}`;
-  const deepLinkUrl = `directsos://invite?token=${encodeURIComponent(rawToken)}`;
+  const deepLinkUrl = `dotsos://invite?token=${encodeURIComponent(rawToken)}`;
 
   if (intendedRole === ROLES.PEOPLE_LEADER) {
     return peopleLeaderInvitationTemplate({
@@ -502,7 +502,7 @@ async function acceptInvitation(payload, reqMeta = {}) {
 
   const clientPlatform = String(payload.clientPlatform || reqMeta.clientPlatform || '').trim().toLowerCase();
   if (existing.intendedRole === ROLES.USER && !['android', 'ios'].includes(clientPlatform)) {
-    throw ApiError.forbidden('User accounts can only be activated inside the Dot SOS mobile application (Android or iOS)');
+    throw ApiError.forbidden('User accounts can only be activated inside the dot SOS mobile application (Android or iOS)');
   }
 
   const duplicateEmailUser = await User.findOne({ email: existing.email, deletedAt: null }).lean();

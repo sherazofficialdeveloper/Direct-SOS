@@ -161,7 +161,18 @@ async function handleLoginDevice({ user, deviceInfo }) {
     wsHub.broadcastEvent({
       eventType: 'device_login',
       eventId: `device_login:${device._id}:${now.getTime()}`,
-      payload: { deviceId: device.deviceId, userId: String(user._id), status: device.status },
+      payload: {
+        deviceRecordId: String(device._id),
+        deviceId: device.deviceId,
+        deviceName: device.deviceName || device.model || device.deviceId,
+        userId: String(user._id),
+        userName: user.username || '',
+        userEmail: user.email || '',
+        osVersion: device.osVersion || '',
+        appVersion: device.appVersion || '',
+        occurredAt: now.toISOString(),
+        status: device.status,
+      },
     });
 
     return device;
@@ -188,6 +199,10 @@ async function handleLoginDevice({ user, deviceInfo }) {
     });
 
     throw ApiError.forbidden('This device has been blocked by an administrator.');
+  }
+
+  if (device.status !== DEVICE_STATUS.ACTIVE) {
+    device.status = DEVICE_STATUS.ACTIVE;
   }
 
   const hadOtherUsers = device.associatedUsers.some((assoc) => String(assoc.userId) !== String(user._id));
@@ -252,8 +267,15 @@ async function handleLoginDevice({ user, deviceInfo }) {
       eventType: 'device_login',
       eventId: `device_login:${device._id}:${now.getTime()}`,
       payload: {
+        deviceRecordId: String(device._id),
         deviceId: device.deviceId,
+        deviceName: device.deviceName || device.model || device.deviceId,
         userId: String(user._id),
+        userName: user.username || '',
+        userEmail: user.email || '',
+        osVersion: device.osVersion || '',
+        appVersion: device.appVersion || '',
+        occurredAt: now.toISOString(),
         status: device.status,
         isCrossAccount,
       },

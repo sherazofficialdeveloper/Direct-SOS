@@ -66,7 +66,7 @@ app.get('/.well-known/assetlinks.json', (req, res) => {
       relation: ['delegate_permission/common.handle_all_urls'],
       target: {
         namespace: 'android_app',
-        package_name: 'com.directsos.app',
+        package_name: 'com.dotsos.app',
         sha256_cert_fingerprints: [
           '34:A1:FD:9C:68:E9:2E:15:6E:D0:DE:8D:56:70:4F:5C:1C:ED:63:F7:FC:CD:EB:CB:C4:27:87:35:61:72:2F:98',
         ],

@@ -5,6 +5,7 @@ const Collection = require('../collections/collection.model');
 const Notification = require('../notifications/notification.model');
 const Device = require('../devices/device.model');
 const DeletionRequest = require('../deletions/deletionRequest.model');
+const Organization = require('../organizations/Organization.model');
 const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
 const { SOS_TYPES } = require('../../constants/sosConstants');
@@ -14,6 +15,7 @@ const { sanitizeExcelCell } = require('../excel/excel.util');
 
 const REPORT_CATEGORIES = Object.freeze([
   'dashboard',
+  'organizations',
   'users',
   'groups',
   'people_leaders',
@@ -131,7 +133,7 @@ function assertCategoryAuthorized(category, reqUser) {
   }
   if (reqUser.role === ROLES.ADMIN) return;
   if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    if (category === 'devices' || category === 'deleted_data') {
+    if (category === 'devices' || category === 'deleted_data' || category === 'organizations') {
       throw ApiError.forbidden('Only Super Admin can generate this report category');
     }
     return;
@@ -212,6 +214,42 @@ async function generateReport(query = {}, reqUser) {
       totalRecords: records.length,
       active: records.filter((r) => r.status === 'active').length,
       deactivated: records.filter((r) => r.status === 'deactivated').length,
+    };
+  } else if (category === 'organizations') {
+    const filter = {
+      isDeleted: { $ne: true },
+      deletedAt: null,
+      isReservedAdmin: { $ne: true },
+    };
+    if (orgScope && orgScope !== 'ALL') {
+      filter._id = orgScope;
+    }
+    Object.assign(filter, buildCreatedAtRange(dateFilter, 'createdAt') || {});
+    if (query.status && query.status !== 'all') {
+      filter.status = query.status;
+    }
+    if (selectedIds) {
+      filter._id = { $in: selectedIds };
+    }
+
+    const docs = await Organization.find(filter)
+      .sort({ createdAt: -1 })
+      .lean();
+
+    records = docs.map((o) => ({
+      id: String(o._id),
+      name: o.name,
+      code: o.code || '',
+      status: o.status || 'active',
+      videoCallingEnabled: Boolean(o.features?.videoCalling?.enabled),
+      locationTrackingEnabled: Boolean(o.features?.locationTracking?.enabled),
+      consentManagementEnabled: Boolean(o.features?.consentManagement?.enabled),
+      createdAt: o.createdAt,
+    }));
+    summary = {
+      totalRecords: records.length,
+      active: records.filter((r) => r.status === 'active').length,
+      inactive: records.filter((r) => r.status !== 'active').length,
     };
   } else if (category === 'users' || category === 'people_leaders') {
     const filter = { deletedAt: null };
@@ -501,7 +539,7 @@ function buildPdfBuffer(report) {
   const meta = report.reportMeta || {};
   const rows = (report.records || []).slice(0, 40);
   const lines = [
-    `Dot SOS Report - ${String(meta.category || '').toUpperCase()}`,
+    `dot SOS Report - ${String(meta.category || '').toUpperCase()}`,
     `Range: ${meta.dateLabel || 'All'}`,
     `Generated: ${meta.generatedAt || new Date().toISOString()}`,
     `Total Records: ${(report.records || []).length}`,

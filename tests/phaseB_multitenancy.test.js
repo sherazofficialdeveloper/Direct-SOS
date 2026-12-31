@@ -254,8 +254,19 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
       .send({ idempotencyKey: 'org-a-loc-1' });
     const sosId = sosRes.body.data.sos.id;
 
-    // With Location Tracking ON -> starts with 15-minute cap
-    // With Location Tracking ON -> starts with 5-minute cap
+    // Newly created orgs default Location Tracking to OFF -> live-location/start is blocked
+    const blockedStartRes = await request(app)
+      .post(`/api/sos/${sosId}/live-location/start`)
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(blockedStartRes.status).toBe(403);
+
+    // Enable Location Tracking for Org A
+    await request(app)
+      .patch(`/api/organizations/${orgA.id}/features`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ locationTracking: true });
+
+    // With Location Tracking ON -> starts with 180-minute cap
     const startRes = await request(app)
       .post(`/api/sos/${sosId}/live-location/start`)
       .set('Authorization', `Bearer ${userAToken}`);
@@ -436,10 +447,18 @@ describe('Phase B: Multi-Tenancy, Feature Management & R2 Org Keys', () => {
       { upsert: true, returnDocument: 'after' }
     );
 
+    const defaultStatusRes = await request(app)
+      .get('/api/organizations/feature-status')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(defaultStatusRes.status).toBe(200);
+    expect(defaultStatusRes.body.data.totalOrgs).toBe(2);
+    expect(defaultStatusRes.body.data.locationTracking.enabledCount).toBe(0);
+    expect(defaultStatusRes.body.data.locationTracking.disabledCount).toBe(2);
+
     await request(app)
-      .patch(`/api/organizations/${orgA.id}/features`)
+      .patch(`/api/organizations/${orgB.id}/features`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ locationTracking: false });
+      .send({ locationTracking: true });
 
     const statusRes = await request(app)
       .get('/api/organizations/feature-status')

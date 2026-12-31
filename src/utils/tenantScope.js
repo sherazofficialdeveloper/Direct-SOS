@@ -59,7 +59,7 @@ async function getOrganizationFeatures(organizationId) {
   if (!organizationId) {
     return {
       videoCalling: false,
-      locationTracking: true,
+      locationTracking: false,
       consentManagement: false,
     };
   }
@@ -72,7 +72,7 @@ async function getOrganizationFeatures(organizationId) {
   }
   return {
     videoCalling: Boolean(org.features?.videoCalling?.enabled),
-    locationTracking: org.features?.locationTracking?.enabled !== false,
+    locationTracking: Boolean(org.features?.locationTracking?.enabled),
     consentManagement: Boolean(org.features?.consentManagement?.enabled),
   };
 }
@@ -81,7 +81,12 @@ async function assertOrganizationFeature(organizationId, featureKey) {
   if (!organizationId) return true;
   const features = await getOrganizationFeatures(organizationId);
   if (!features[featureKey]) {
-    const label = featureKey === 'videoCalling' ? 'Video Calling' : 'Location Tracking';
+    const label =
+      featureKey === 'videoCalling'
+        ? 'Video Calling'
+        : featureKey === 'consentManagement'
+          ? 'Consent Management'
+          : 'Location Tracking';
     throw ApiError.forbidden(`${label} is disabled for your organization by an administrator.`);
   }
   return true;

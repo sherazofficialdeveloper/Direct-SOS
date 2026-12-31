@@ -252,5 +252,35 @@ describe('Phase 3: Centralized Reporting System', () => {
     expect(csv).toContain('Safe value');
     expect(csv).toContain('-42');
   });
+
+  test('Supports organizations report category with Super Admin access, filters, exports, and blocks non-admin roles', async () => {
+    const orgReportRes = await request(app)
+      .get('/api/reports?category=organizations')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(orgReportRes.status).toBe(200);
+    expect(orgReportRes.body.data.reportMeta.category).toBe('organizations');
+    expect(Array.isArray(orgReportRes.body.data.records)).toBe(true);
+
+    const orgFilteredRes = await request(app)
+      .get('/api/reports?category=organizations&fromDate=2020-01-01&toDate=2030-12-31')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(orgFilteredRes.status).toBe(200);
+
+    const orgCsvRes = await request(app)
+      .get('/api/reports/export?category=organizations&format=csv')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(orgCsvRes.status).toBe(200);
+    expect(orgCsvRes.headers['content-type']).toContain('text/csv');
+
+    const leaderForbidden = await request(app)
+      .get('/api/reports?category=organizations')
+      .set('Authorization', `Bearer ${leaderToken}`);
+    expect(leaderForbidden.status).toBe(403);
+
+    const userForbidden = await request(app)
+      .get('/api/reports?category=organizations')
+      .set('Authorization', `Bearer ${userAToken}`);
+    expect(userForbidden.status).toBe(403);
+  });
 });
 

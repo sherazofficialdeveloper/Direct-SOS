@@ -25,7 +25,7 @@ function sanitizeExcelCell(value) {
 
 async function buildWorkbookBuffer(sheets) {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Dot SOS';
+  workbook.creator = 'dot SOS';
   workbook.created = new Date();
 
   for (const sheetDef of sheets) {

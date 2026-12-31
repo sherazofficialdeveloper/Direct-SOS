@@ -72,14 +72,14 @@ describe('Phase D WP1: 5-Minute Location Tracking Cap & Org Activation Notificat
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'WP1 Alpha', code: 'WP1A', timezone: 'Australia/Melbourne' })
+        .send({ name: 'WP1 Alpha', code: 'WP1A', timezone: 'Australia/Melbourne', features: { locationTracking: { enabled: true } } })
     ).body.data.organization;
 
     orgB = (
       await request(app)
         .post('/api/organizations')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'WP1 Beta', code: 'WP1B', timezone: 'Australia/Melbourne' })
+        .send({ name: 'WP1 Beta', code: 'WP1B', timezone: 'Australia/Melbourne', features: { locationTracking: { enabled: true } } })
     ).body.data.organization;
 
     groupA = await Collection.create({

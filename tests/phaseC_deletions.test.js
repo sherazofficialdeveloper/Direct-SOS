@@ -551,5 +551,93 @@ describe('Phase C: Deleted Data Management, R2 Deletion & Audit Integrity', () =
     expect(restoreOrgB.status).toBe(200);
     expect((await User.findById(userB._id)).isDeleted).toBe(false);
   });
+
+  test('Admin login succeeds after soft-deleting a user or organization on a shared device and self-heals legacy invalid device status', async () => {
+    // User A logs in on shared device
+    const userLogin = await request(app).post('/api/auth/login').send({
+      identifier: 'usera@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.USER,
+      organizationId: orgA.id,
+      deviceInfo: { deviceId: 'shared-device-enum-test', model: 'Itel' },
+    });
+    expect(userLogin.status).toBe(200);
+
+    // Soft-delete User A -> Device status must remain valid ('active'), not 'inactive'
+    const delUserRes = await request(app)
+      .delete(`/api/users/${userA._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Shared device test' });
+    expect(delUserRes.status).toBe(200);
+
+    const sharedDevice = await Device.findOne({ deviceId: 'shared-device-enum-test' }).lean();
+    expect(sharedDevice.status).toBe('active');
+    expect(sharedDevice.associatedUsers.some((a) => String(a.userId) === String(userA._id))).toBe(false);
+
+    // Soft-deleted user cannot log in
+    const deletedLogin = await request(app).post('/api/auth/login').send({
+      identifier: 'usera@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.USER,
+      organizationId: orgA.id,
+      deviceInfo: { deviceId: 'shared-device-enum-test' },
+    });
+    expect(deletedLogin.status).toBe(403);
+
+    // Active Admin logs in on the exact same device -> must succeed (no enum validation error)
+    const adminLogin1 = await request(app).post('/api/auth/login').send({
+      identifier: 'phasecadmin@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.ADMIN,
+      deviceInfo: { deviceId: 'shared-device-enum-test', model: 'Itel' },
+    });
+    expect(adminLogin1.status).toBe(200);
+    expect(adminLogin1.body.data.token).toBeTruthy();
+
+    // Simulate legacy corrupted Device status='inactive' in MongoDB -> Admin login self-heals it
+    await Device.collection.updateOne(
+      { deviceId: 'shared-device-enum-test' },
+      { $set: { status: 'inactive' } }
+    );
+    const adminLogin2 = await request(app).post('/api/auth/login').send({
+      identifier: 'phasecadmin@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.ADMIN,
+      deviceInfo: { deviceId: 'shared-device-enum-test', model: 'Itel' },
+    });
+    expect(adminLogin2.status).toBe(200);
+    expect((await Device.findOne({ deviceId: 'shared-device-enum-test' }).lean()).status).toBe('active');
+
+    // Restore User A -> User A can log in again
+    const restoreRes = await request(app)
+      .post(`/api/deletions/${delUserRes.body.data.trashEntry.id}/restore`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(restoreRes.status).toBe(200);
+    const restoredLogin = await request(app).post('/api/auth/login').send({
+      identifier: 'usera@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.USER,
+      organizationId: orgA.id,
+      deviceInfo: { deviceId: 'shared-device-enum-test' },
+    });
+    expect(restoredLogin.status).toBe(200);
+
+    // Organization cascade soft delete also preserves valid Device.status so Admin login succeeds
+    const orgSoft = await request(app)
+      .delete(`/api/organizations/${orgA.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Cascade device test' });
+    expect(orgSoft.status).toBe(200);
+    expect((await Device.findOne({ deviceId: 'shared-device-enum-test' }).lean()).status).toBe('active');
+
+    const adminLoginAfterOrgDel = await request(app).post('/api/auth/login').send({
+      identifier: 'phasecadmin@example.com',
+      password: 'StrongPass123!',
+      role: ROLES.ADMIN,
+      deviceInfo: { deviceId: 'shared-device-enum-test' },
+    });
+    expect(adminLoginAfterOrgDel.status).toBe(200);
+  });
 });
 

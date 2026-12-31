@@ -239,7 +239,7 @@ async function createOrganization(payload, reqUser) {
     timezone,
     features: {
       videoCalling: { enabled: Boolean(payload.features?.videoCalling?.enabled ?? false) },
-      locationTracking: { enabled: Boolean(payload.features?.locationTracking?.enabled ?? true) },
+      locationTracking: { enabled: Boolean(payload.features?.locationTracking?.enabled ?? false) },
       consentManagement: { enabled: Boolean(payload.features?.consentManagement?.enabled ?? false) },
     },
     createdBy: reqUser._id,
@@ -518,7 +518,7 @@ async function getOrganizationFeatureStatus(query = {}, reqUser) {
   }
 
   const totalOrgs = orgs.length;
-  const locationEnabledCount = orgs.filter((o) => o.features?.locationTracking?.enabled !== false).length;
+  const locationEnabledCount = orgs.filter((o) => Boolean(o.features?.locationTracking?.enabled)).length;
   const locationDisabledCount = totalOrgs - locationEnabledCount;
   const videoEnabledCount = orgs.filter((o) => Boolean(o.features?.videoCalling?.enabled)).length;
   const videoDisabledCount = totalOrgs - videoEnabledCount;
@@ -594,7 +594,7 @@ async function bulkUpdateOrganizationFeatures(payload = {}, reqUser) {
   });
 
   if (nextLocation === true) {
-    const newlyEnabledOrgs = orgs.filter((o) => o.features?.locationTracking?.enabled === false);
+    const newlyEnabledOrgs = orgs.filter((o) => !o.features?.locationTracking?.enabled);
     for (const org of newlyEnabledOrgs) {
       await notifyLocationTrackingEnabled(org);
     }
