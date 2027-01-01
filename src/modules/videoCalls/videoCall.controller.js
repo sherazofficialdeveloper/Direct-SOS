@@ -92,7 +92,10 @@ const updateIndividualPermissions = asyncHandler(async (req, res) => {
 });
 
 const updateMyPreference = asyncHandler(async (req, res) => {
-  const result = await videoCallService.updateMyVideoCallPreference(req.body.enabled, req.user);
+  const result = await videoCallService.updateMyVideoCallPreference(
+    { enabled: req.body.enabled, recipientIds: req.body.recipientIds },
+    req.user
+  );
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
     message: 'Video call preference updated',

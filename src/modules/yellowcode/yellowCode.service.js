@@ -85,11 +85,56 @@ async function createYellowCode(reqUser, body = {}) {
     status: YELLOW_STATUS.ACTIVE,
   });
 
-  if (primaryCollectionId && user?.organizationId) {
-    const members = await User.find({
+  if (user?.organizationId) {
+    const orgMembers = await User.find({
       organizationId: user.organizationId,
       deletedAt: null,
+      pendingDeletion: { $ne: true },
       status: 'active',
+      role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
+      _id: { $ne: reqUser.id },
+    }).select('_id').lean();
+    if (orgMembers.length > 0) {
+      wsHub.broadcastEvent({
+        eventType: 'yellow_code.created',
+        eventId: `yellow_code.created:${created._id}`,
+        targetUserIds: orgMembers.map((member) => member._id),
+        payload: { yellowCodeId: String(created._id), organizationId: String(user.organizationId) },
+      });
+
+      const title = `Yellow Code (${created.riskLevel} Risk)`;
+      const bodyText = `${created.riskCategory || 'Hazard'} reported at ${created.address || 'marked location'}`;
+      await Notification.bulkWrite(
+        orgMembers.map((m) => ({
+          updateOne: {
+            filter: {
+              recipientUserId: m._id,
+              category: 'yellow_code',
+              'metadata.yellowCodeId': String(created._id),
+            },
+            update: {
+              $setOnInsert: {
+                recipientUserId: m._id,
+                organizationId: user.organizationId,
+                category: 'yellow_code',
+                title,
+                body: bodyText,
+                deliveryStatus: 'pending',
+                metadata: { yellowCodeId: String(created._id), riskLevel: created.riskLevel },
+              },
+            },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
+      ).catch(() => {});
+    }
+  } else if (primaryCollectionId) {
+    const members = await User.find({
+      deletedAt: null,
+      pendingDeletion: { $ne: true },
+      status: 'active',
+      _id: { $ne: reqUser.id },
       $or: [
         { collectionId: primaryCollectionId },
         { groupMemberships: { $elemMatch: { collectionId: primaryCollectionId } } },
@@ -101,40 +146,6 @@ async function createYellowCode(reqUser, body = {}) {
       targetUserIds: members.map((member) => member._id),
       payload: { yellowCodeId: String(created._id) },
     });
-  }
-
-  // Notify authorized People Leaders in the organization/group (non-blocking)
-  if (user?.organizationId) {
-    const leaderQuery = {
-      organizationId: user.organizationId,
-      deletedAt: null,
-      status: 'active',
-      _id: { $ne: reqUser.id },
-      ...(primaryCollectionId ? {
-        $or: [
-          { collectionId: primaryCollectionId },
-          { groupMemberships: { $elemMatch: { collectionId: primaryCollectionId, role: { $in: ['boss', 'people leader'] } } } },
-        ],
-      } : {}),
-      role: ROLES.PEOPLE_LEADER,
-    };
-    const leaders = await User.find(leaderQuery).select('_id pushTokens').lean().catch(() => []);
-    if (leaders.length > 0) {
-      const title = `Yellow Code (${created.riskLevel} Risk)`;
-      const bodyText = `${created.riskCategory || 'Hazard'} reported at ${created.address || 'marked location'}`;
-      await Notification.insertMany(
-        leaders.map((l) => ({
-          recipientUserId: l._id,
-          organizationId: user.organizationId,
-          category: 'yellow_code',
-          title,
-          body: bodyText,
-          deliveryStatus: 'pending',
-          metadata: { yellowCodeId: String(created._id), riskLevel: created.riskLevel },
-        })),
-        { ordered: false }
-      ).catch(() => {});
-    }
   }
 
   return created;
@@ -168,10 +179,13 @@ async function checkProximity(reqUser, { latitude, longitude, accuracy, captured
 
   const user = await User.findById(reqUser.id).select('collectionId groupMemberships pushTokens organizationId');
   const groupIds = getUserCollectionIds(user || reqUser);
-  const filter = { status: YELLOW_STATUS.ACTIVE };
+  const filter = { status: YELLOW_STATUS.ACTIVE, pendingDeletion: { $ne: true } };
   if (reqUser.role !== ROLES.ADMIN) {
-    filter.collectionId = { $in: groupIds };
-    if (user?.organizationId) filter.organizationId = user.organizationId;
+    if (user?.organizationId) {
+      filter.organizationId = user.organizationId;
+    } else {
+      filter.collectionId = { $in: groupIds };
+    }
   }
 
   const activeCodes = await YellowCode.find(filter).populate('createdBy', 'username email');
@@ -363,19 +377,30 @@ async function listYellowCodes(query = {}, reqUser) {
     pendingDeletion: { $ne: true },
   };
   if (reqUser.role === ROLES.USER) {
-    const groupIds = getUserCollectionIds(reqUser);
-    filter.$or = [{ createdBy: reqUser.id }, { collectionId: { $in: groupIds } }];
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const groupIds = getUserCollectionIds(reqUser);
-    filter.collectionId = query.groupId && groupIds.includes(String(query.groupId))
-      ? query.groupId
-      : { $in: groupIds };
+    if (reqUser.organizationId) {
+      filter.organizationId = reqUser.organizationId;
+    } else {
+      const groupIds = getUserCollectionIds(reqUser);
+      filter.$or = [{ createdBy: reqUser.id }, { collectionId: { $in: groupIds } }];
+    }
   } else {
     if (query.groupId) filter.collectionId = query.groupId;
   }
 
   if (query.riskLevel && query.riskLevel !== 'all') filter.riskLevel = query.riskLevel;
+  if (query.riskCategory && query.riskCategory !== 'all') filter.riskCategory = query.riskCategory;
   if (query.status && query.status !== 'all') filter.status = query.status;
+  if (query.fromDate || query.toDate || query.startDate || query.endDate) {
+    const startRaw = query.fromDate || query.startDate;
+    const endRaw = query.toDate || query.endDate;
+    filter.createdAt = {};
+    if (startRaw) filter.createdAt.$gte = new Date(startRaw);
+    if (endRaw) {
+      const end = new Date(endRaw);
+      if (String(endRaw).length <= 10) end.setUTCHours(23, 59, 59, 999);
+      filter.createdAt.$lte = end;
+    }
+  }
 
   const [items, total] = await Promise.all([
     YellowCode.find(filter)
@@ -396,7 +421,7 @@ async function getYellowCodeById(id, reqUser) {
     .populate('collectionId', 'name');
   if (!record) throw ApiError.notFound('Yellow Code not found');
   assertSameOrganization(reqUser, record.organizationId);
-  if (reqUser.role !== ROLES.ADMIN) {
+  if (reqUser.role === ROLES.USER && !reqUser.organizationId) {
     const groupIds = getUserCollectionIds(reqUser);
     const cid = String(record.collectionId?._id || record.collectionId || '');
     if (String(record.createdBy?._id || record.createdBy) !== String(reqUser.id) && !groupIds.includes(cid)) {
@@ -409,10 +434,13 @@ async function getYellowCodeById(id, reqUser) {
 async function getActiveGeofencesForUser(reqUser) {
   const user = await User.findById(reqUser.id).select('collectionId groupMemberships organizationId');
   const groupIds = getUserCollectionIds(user || reqUser);
-  const filter = { status: YELLOW_STATUS.ACTIVE };
+  const filter = { status: YELLOW_STATUS.ACTIVE, pendingDeletion: { $ne: true } };
   if (reqUser.role !== ROLES.ADMIN) {
-    filter.collectionId = { $in: groupIds };
-    if (user?.organizationId) filter.organizationId = user.organizationId;
+    if (user?.organizationId) {
+      filter.organizationId = user.organizationId;
+    } else {
+      filter.collectionId = { $in: groupIds };
+    }
   }
 
   // Android supports up to 100 active geofences per app.
@@ -460,10 +488,18 @@ async function recordGeofenceEvent(reqUser, body = {}) {
 
   if (reqUser.role !== ROLES.ADMIN) {
     const user = await User.findById(reqUser.id).select('collectionId groupMemberships organizationId');
-    const groupIds = getUserCollectionIds(user || reqUser);
-    const cid = String(code.collectionId || '');
-    if (!groupIds.includes(cid) || String(code.organizationId || '') !== String(user?.organizationId || reqUser.organizationId || '')) {
-      throw ApiError.forbidden('You do not have permission to access this Yellow Code');
+    const userOrgId = String(user?.organizationId || reqUser.organizationId || '');
+    const codeOrgId = String(code.organizationId || '');
+    if (userOrgId && codeOrgId) {
+      if (userOrgId !== codeOrgId) {
+        throw ApiError.forbidden('You do not have permission to access this Yellow Code');
+      }
+    } else {
+      const groupIds = getUserCollectionIds(user || reqUser);
+      const cid = String(code.collectionId || '');
+      if (!groupIds.includes(cid) || codeOrgId !== userOrgId) {
+        throw ApiError.forbidden('You do not have permission to access this Yellow Code');
+      }
     }
   }
 
@@ -659,11 +695,6 @@ async function listGeofenceEvents(query = {}, reqUser) {
 
   if (reqUser.role === ROLES.USER) {
     filter.userId = reqUser.id;
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const groupIds = getUserCollectionIds(reqUser);
-    filter.collectionId = query.groupId && groupIds.includes(String(query.groupId))
-      ? query.groupId
-      : { $in: groupIds };
   } else if (query.groupId) {
     filter.collectionId = query.groupId;
   }

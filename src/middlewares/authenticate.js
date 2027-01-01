@@ -68,18 +68,25 @@ async function authenticate(req, res, next) {
     }
 
     if (payload.deviceId) {
-      const device = await Device.findOne({ deviceId: payload.deviceId }).select('status sessionRevokedBefore');
-      if (device && device.status === Device.DEVICE_STATUS.BLOCKED) {
-        throw ApiError.forbidden('This device has been blocked by an administrator.');
+      const device = await Device.findOne({ deviceId: payload.deviceId }).select('status sessionRevokedBefore associatedUsers');
+      const assoc = Array.isArray(device?.associatedUsers)
+        ? device.associatedUsers.find((a) => String(a.userId) === String(user._id))
+        : null;
+      const isAccountBlockedOnDevice = assoc
+        ? assoc.status === Device.DEVICE_STATUS.BLOCKED
+        : (device && device.status === Device.DEVICE_STATUS.BLOCKED);
+      if (isAccountBlockedOnDevice) {
+        throw ApiError.forbidden('This account has been deactivated on this device.');
       }
       const issuedAtMs = typeof payload.deviceIssuedAtMs === 'number'
         ? payload.deviceIssuedAtMs
         : (typeof payload.iat === 'number' ? payload.iat * 1000 : null);
+      const effectiveRevokedBefore = assoc?.sessionRevokedBefore || (!assoc ? device?.sessionRevokedBefore : null);
       if (
         device &&
-        device.sessionRevokedBefore &&
+        effectiveRevokedBefore &&
         issuedAtMs !== null &&
-        issuedAtMs < device.sessionRevokedBefore.getTime()
+        issuedAtMs < new Date(effectiveRevokedBefore).getTime()
       ) {
         throw ApiError.unauthorized('Session for this device has been revoked. Please sign in again.');
       }

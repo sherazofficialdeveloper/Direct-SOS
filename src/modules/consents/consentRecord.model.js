@@ -35,17 +35,28 @@ const consentRecordSchema = new Schema(
       required: true,
       trim: true,
     },
+    agreementTextSnapshot: {
+      type: String,
+      default: '',
+    },
+    decision: {
+      type: String,
+      enum: ['accepted', 'rejected', 'withdrawn'],
+      default: 'accepted',
+      required: true,
+    },
+    decisionReason: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     acceptedCheckbox: {
       type: Boolean,
-      required: true,
-      validate: {
-        validator: (v) => v === true,
-        message: 'Agreement acceptance checkbox must be checked',
-      },
+      default: false,
     },
     signatureStorageRef: {
       type: String,
-      required: true,
+      default: '',
       trim: true,
     },
     signatureMimeType: {
@@ -55,18 +66,26 @@ const consentRecordSchema = new Schema(
     },
     signatureHash: {
       type: String,
-      required: true,
+      default: '',
       trim: true,
     },
     signatureByteLength: {
       type: Number,
-      required: true,
-      min: 1,
+      default: 0,
+      min: 0,
     },
     acceptedAt: {
       type: Date,
       default: Date.now,
       required: true,
+    },
+    rejectedAt: {
+      type: Date,
+      default: null,
+    },
+    withdrawnAt: {
+      type: Date,
+      default: null,
     },
   },
   {

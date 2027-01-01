@@ -22,6 +22,7 @@ router.use(authenticate);
 router.use(authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER));
 
 router.get('/health', emailController.getHealth);
+router.get('/recipients', emailController.listRecipients);
 router.get('/logs', listLogsValidation, validateRequest, emailController.listLogs);
 router.post('/logs/:id/retry', invitationLimiter, logIdParam, validateRequest, emailController.retryLog);
 router.delete('/logs/:id', logIdParam, validateRequest, emailController.deleteLog);

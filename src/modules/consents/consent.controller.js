@@ -30,6 +30,24 @@ const acceptConsent = asyncHandler(async (req, res) => {
   });
 });
 
+const rejectConsent = asyncHandler(async (req, res) => {
+  const consentRecord = await consentService.rejectConsent(req.body, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Agreement rejected',
+    data: { consentRecord },
+  });
+});
+
+const withdrawConsent = asyncHandler(async (req, res) => {
+  const consentRecord = await consentService.withdrawConsent(req.body || {}, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Consent withdrawn and active tracking stopped',
+    data: { consentRecord },
+  });
+});
+
 const listConsentManagement = asyncHandler(async (req, res) => {
   const data = await consentService.listConsentManagement(req.query, req.user);
   ApiResponse.send(res, {
@@ -68,6 +86,8 @@ module.exports = {
   publishAgreement,
   getMyConsentStatus,
   acceptConsent,
+  rejectConsent,
+  withdrawConsent,
   listConsentManagement,
   grantException,
   revokeException,

@@ -7,6 +7,8 @@ const consentController = require('./consent.controller');
 const {
   createAgreementValidation,
   acceptConsentValidation,
+  rejectConsentValidation,
+  withdrawConsentValidation,
   grantExceptionValidation,
   revokeExceptionValidation,
   manageConsentsQueryValidation,
@@ -19,6 +21,8 @@ router.use(authenticate);
 
 router.get('/status', consentController.getMyConsentStatus);
 router.post('/accept', acceptConsentValidation, validateRequest, consentController.acceptConsent);
+router.post('/reject', rejectConsentValidation, validateRequest, consentController.rejectConsent);
+router.post('/withdraw', withdrawConsentValidation, validateRequest, consentController.withdrawConsent);
 router.get('/records/:id/signature', recordIdParamValidation, validateRequest, consentController.getSignatureFile);
 
 router.post(

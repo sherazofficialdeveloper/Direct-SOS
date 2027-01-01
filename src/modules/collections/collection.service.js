@@ -57,7 +57,8 @@ async function normalizeWelfareSchedule(raw, organizationId) {
   const start = String(raw.workingHours?.start || '').trim();
   const end = String(raw.workingHours?.end || '').trim();
   const reminderTime = String(raw.reminderTime || '').trim();
-  if (enabled && !['overnight', 'weekend', 'before8'].includes(type)) {
+  const SUPPORTED_WELFARE_TYPES = ['overnight', 'weekend', 'before8', 'weekdays_daytime', 'weekdays_afterhours', 'weekends_24h'];
+  if (enabled && !SUPPORTED_WELFARE_TYPES.includes(type)) {
     throw ApiError.badRequest('An enabled Welfare Timer requires a supported schedule type');
   }
   if (enabled && (
@@ -130,7 +131,7 @@ async function normalizeWelfareSchedule(raw, organizationId) {
 
   return {
     enabled,
-    type: ['overnight', 'weekend', 'before8'].includes(type) ? type : null,
+    type: SUPPORTED_WELFARE_TYPES.includes(type) ? type : null,
     reminderTime,
     intervalMinutes: enabled ? intervalMinutes : (Number.isSafeInteger(intervalMinutes) && intervalMinutes > 0 ? intervalMinutes : null),
     workingHours: {start, end},
@@ -140,13 +141,26 @@ async function normalizeWelfareSchedule(raw, organizationId) {
   };
 }
 
-async function createCollection({ type, name, emergencyCallNumber, organizationId = null, welfareSchedule }) {
+function normalizeCapacity(rawCapacity, fallback = 50) {
+  if (rawCapacity === undefined || rawCapacity === null || rawCapacity === '') {
+    return fallback;
+  }
+  const parsed = Number(rawCapacity);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+    throw ApiError.badRequest('Group capacity must be an integer between 1 and 50');
+  }
+  return parsed;
+}
+
+async function createCollection({ type, name, emergencyCallNumber, organizationId = null, welfareSchedule, capacity }) {
   const resolvedName = resolveName(type, name);
+  const resolvedCapacity = normalizeCapacity(capacity, 50);
   const normalizedWelfareSchedule = await normalizeWelfareSchedule(welfareSchedule, organizationId);
   const collection = await Collection.create({
     type,
     name: resolvedName,
     emergencyCallNumber,
+    capacity: resolvedCapacity,
     organizationId: organizationId || null,
     isWelfareCheckGroup: normalizedWelfareSchedule.enabled,
     welfareSchedule: normalizedWelfareSchedule,
@@ -221,8 +235,8 @@ async function deleteCollection(id, { mode = 'group_only', reason = '', reqUser 
   return softDeleteCollection(id, { mode, reason, reqUser });
 }
 
-async function removeCollectionUser(collectionId, userId) {
-  await getCollectionById(collectionId);
+async function removeCollectionUser(collectionId, userId, reqUser = null) {
+  await getCollectionById(collectionId, reqUser);
   const user = await User.findById(userId);
   if (!user) {
     throw ApiError.notFound('User not found');
@@ -240,6 +254,123 @@ async function removeCollectionUser(collectionId, userId) {
   return user;
 }
 
+async function assignCollectionLeaders(collectionId, leaderIds = [], reqUser = null) {
+  const collection = await getCollectionById(collectionId, reqUser);
+  if (!collection.organizationId) {
+    throw ApiError.badRequest('Group must belong to an organisation to assign People Leaders');
+  }
+
+  const uniqueLeaderIds = Array.from(new Set((Array.isArray(leaderIds) ? leaderIds : []).map(String).filter(Boolean)));
+  if (uniqueLeaderIds.length > 0) {
+    const validLeaders = await User.find({
+      _id: { $in: uniqueLeaderIds },
+      organizationId: collection.organizationId,
+      role: ROLES.PEOPLE_LEADER,
+      deletedAt: null,
+    }).select('_id').lean();
+    if (validLeaders.length !== uniqueLeaderIds.length) {
+      throw ApiError.badRequest('All selected People Leaders must belong to this organisation');
+    }
+  }
+
+  const targetIdStr = String(collection._id);
+  const orgLeaders = await User.find({
+    organizationId: collection.organizationId,
+    role: ROLES.PEOPLE_LEADER,
+    deletedAt: null,
+  });
+
+  for (const leader of orgLeaders) {
+    const leaderIdStr = String(leader._id);
+    const shouldBeAssigned = uniqueLeaderIds.includes(leaderIdStr);
+    const memberships = Array.isArray(leader.groupMemberships) ? [...leader.groupMemberships] : [];
+    const currentlyInGroup = memberships.some(
+      (m) => String(m?.collectionId?._id || m?.collectionId) === targetIdStr
+    ) || String(leader.collectionId?._id || leader.collectionId || '') === targetIdStr;
+
+    if (shouldBeAssigned && !currentlyInGroup) {
+      memberships.push({ collectionId: collection._id, role: 'people leader' });
+      leader.groupMemberships = memberships;
+      if (!leader.collectionId) {
+        leader.collectionId = collection._id;
+      }
+      await leader.save();
+    } else if (!shouldBeAssigned && currentlyInGroup) {
+      leader.groupMemberships = memberships.filter(
+        (m) => String(m?.collectionId?._id || m?.collectionId) !== targetIdStr
+      );
+      if (String(leader.collectionId?._id || leader.collectionId || '') === targetIdStr) {
+        leader.collectionId = leader.groupMemberships[0]?.collectionId?._id || leader.groupMemberships[0]?.collectionId || null;
+      }
+      await leader.save();
+    }
+  }
+
+  return { collectionId: targetIdStr, leaderIds: uniqueLeaderIds };
+}
+
+async function addCollectionUsers(collectionId, userIds = [], reqUser = null) {
+  const collection = await getCollectionById(collectionId, reqUser);
+  if (!collection.organizationId) {
+    throw ApiError.badRequest('Group must belong to an organisation to assign Users');
+  }
+
+  const uniqueUserIds = Array.from(new Set((Array.isArray(userIds) ? userIds : []).map(String).filter(Boolean)));
+  if (uniqueUserIds.length === 0) {
+    throw ApiError.badRequest('Select at least one User to assign');
+  }
+
+  const targetUsers = await User.find({
+    _id: { $in: uniqueUserIds },
+    organizationId: collection.organizationId,
+    role: ROLES.USER,
+    deletedAt: null,
+  });
+
+  if (targetUsers.length !== uniqueUserIds.length) {
+    throw ApiError.badRequest('All selected Users must belong to this organisation');
+  }
+
+  const targetIdStr = String(collection._id);
+  const currentMemberCount = await User.countDocuments({
+    deletedAt: null,
+    role: ROLES.USER,
+    $or: [{ collectionId: collection._id }, { 'groupMemberships.collectionId': collection._id }],
+  });
+
+  const usersToAdd = targetUsers.filter((u) => {
+    const inMemberships = (u.groupMemberships || []).some(
+      (m) => String(m?.collectionId?._id || m?.collectionId) === targetIdStr
+    );
+    const isPrimary = String(u.collectionId?._id || u.collectionId || '') === targetIdStr;
+    return !inMemberships && !isPrimary;
+  });
+
+  const maxCapacity = Math.min(50, Math.max(1, Number(collection.capacity) || 50));
+  if (currentMemberCount + usersToAdd.length > maxCapacity) {
+    throw ApiError.badRequest(`Group capacity limit (${maxCapacity} members) exceeded`);
+  }
+
+  const addedUserIds = [];
+  for (const user of usersToAdd) {
+    const memberships = Array.isArray(user.groupMemberships) ? [...user.groupMemberships] : [];
+    memberships.push({ collectionId: collection._id, role: 'user' });
+    user.groupMemberships = memberships;
+    if (!user.collectionId) {
+      user.collectionId = collection._id;
+    }
+    await user.save();
+    addedUserIds.push(String(user._id));
+  }
+
+  return {
+    collectionId: targetIdStr,
+    addedUserIds,
+    capacity: maxCapacity,
+    memberCount: currentMemberCount + addedUserIds.length,
+  };
+}
+
 async function updateCollection(id, updates) {
   const collection = await getCollectionById(id);
 
@@ -251,6 +382,9 @@ async function updateCollection(id, updates) {
   collection.name = resolvedName;
   if (updates.emergencyCallNumber !== undefined) {
     collection.emergencyCallNumber = updates.emergencyCallNumber;
+  }
+  if (updates.capacity !== undefined) {
+    collection.capacity = normalizeCapacity(updates.capacity, collection.capacity || 50);
   }
   if (updates.welfareSchedule !== undefined) {
     collection.welfareSchedule = await normalizeWelfareSchedule(updates.welfareSchedule, collection.organizationId);
@@ -324,4 +458,14 @@ async function getMyCollections(reqUser) {
   return { collections, members };
 }
 
-module.exports = { createCollection, listCollections, getCollectionById, getMyCollections, updateCollection, deleteCollection, removeCollectionUser };
+module.exports = {
+  createCollection,
+  listCollections,
+  getCollectionById,
+  getMyCollections,
+  updateCollection,
+  deleteCollection,
+  removeCollectionUser,
+  assignCollectionLeaders,
+  addCollectionUsers,
+};

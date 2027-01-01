@@ -174,25 +174,18 @@ async function resolveBroadcastRecipients(payload, reqUser) {
     targetOrgId = reqUser.organizationId;
     const permittedGroups = getLeaderGroupIds(reqUser);
     if (permittedGroups.length === 0) {
-      const orgDoc = targetOrgId ? await Organization.findById(targetOrgId).select('name').lean() : null;
-      return {
-        scope: 'groups',
-        organizationId: targetOrgId,
-        organizationName: orgDoc?.name || 'dot SOS',
-        recipientRoles,
-        groupIds: [],
-        recipients: [],
-      };
-    }
-    if (groupIds.length > 0) {
+      scope = 'organization';
+      groupIds = [];
+    } else if (groupIds.length > 0) {
       const unauthorizedGroup = groupIds.some((gid) => !permittedGroups.includes(gid));
       if (unauthorizedGroup) {
         throw ApiError.forbidden('Selected group is outside your People Leader scope');
       }
+      scope = 'groups';
     } else {
       groupIds = permittedGroups;
+      scope = 'groups';
     }
-    scope = 'groups';
   }
 
   const userFilter = {
@@ -625,6 +618,73 @@ async function deleteEmailLog(logId, reqUser) {
   return { deletedId: String(log._id) };
 }
 
+async function listEmailRecipients(query = {}, reqUser) {
+  if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
+    throw ApiError.forbidden('Only Super Admin or People Leaders can view email recipients');
+  }
+
+  let targetOrgId = null;
+  if (reqUser.role === ROLES.ADMIN) {
+    if (query.organizationId) {
+      targetOrgId = query.organizationId;
+    }
+  } else {
+    if (query.organizationId && String(query.organizationId) !== String(reqUser.organizationId)) {
+      throw ApiError.forbidden('People Leaders cannot view recipients from another organization');
+    }
+    targetOrgId = reqUser.organizationId;
+  }
+
+  const filter = {
+    ...(targetOrgId ? { organizationId: targetOrgId } : {}),
+    role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
+    status: USER_STATUS.ACTIVE,
+    deletedAt: null,
+    pendingDeletion: { $ne: true },
+    email: { $exists: true, $nin: [null, ''] },
+  };
+
+  if (query.search && String(query.search).trim()) {
+    const regex = new RegExp(String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [{ username: regex }, { email: regex }];
+  }
+
+  const docs = await User.find(filter)
+    .select('_id username email role organizationId')
+    .populate('organizationId', 'name')
+    .sort({ username: 1, email: 1 })
+    .lean();
+
+  const users = [];
+  const peopleLeaders = [];
+  for (const doc of docs) {
+    const email = stripCrLf(doc.email || '').toLowerCase();
+    if (!email || !emailProvider.isValidRecipientEmail(email)) continue;
+    const item = {
+      id: String(doc._id),
+      username: doc.username || '',
+      email,
+      role: doc.role,
+      organizationId: doc.organizationId?._id ? String(doc.organizationId._id) : (doc.organizationId ? String(doc.organizationId) : null),
+      organizationName: doc.organizationId?.name || '',
+    };
+    if (doc.role === ROLES.PEOPLE_LEADER) {
+      peopleLeaders.push(item);
+    } else if (doc.role === ROLES.USER) {
+      users.push(item);
+    }
+  }
+
+  return {
+    users,
+    peopleLeaders,
+    counts: {
+      users: users.length,
+      peopleLeaders: peopleLeaders.length,
+    },
+  };
+}
+
 module.exports = {
   sendTrackedEmail,
   previewBroadcast,
@@ -632,6 +692,7 @@ module.exports = {
   listBroadcasts,
   cancelBroadcast,
   listEmailLogs,
+  listEmailRecipients,
   retryEmailLog,
   deleteEmailLog,
   handleResendWebhook,

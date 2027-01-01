@@ -23,11 +23,13 @@ const getDevice = asyncHandler(async (req, res) => {
 });
 
 const blockDevice = asyncHandler(async (req, res) => {
+  const targetUserId = req.body?.userId || req.query?.userId || null;
   const device = await deviceService.updateDeviceStatus(
     req.params.id,
     DEVICE_STATUS.BLOCKED,
     req.user,
-    req.body?.reason
+    req.body?.reason,
+    targetUserId
   );
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
@@ -37,10 +39,13 @@ const blockDevice = asyncHandler(async (req, res) => {
 });
 
 const activateDevice = asyncHandler(async (req, res) => {
+  const targetUserId = req.body?.userId || req.query?.userId || null;
   const device = await deviceService.updateDeviceStatus(
     req.params.id,
     DEVICE_STATUS.ACTIVE,
-    req.user
+    req.user,
+    req.body?.reason || '',
+    targetUserId
   );
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,

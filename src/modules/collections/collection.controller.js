@@ -5,7 +5,7 @@ const ApiResponse = require('../../utils/ApiResponse');
 const httpStatus = require('../../constants/httpStatus');
 
 const createCollection = asyncHandler(async (req, res) => {
-  const { type, name, emergencyCallNumber, organizationId, welfareSchedule } = req.body;
+  const { type, name, emergencyCallNumber, organizationId, welfareSchedule, capacity } = req.body;
   const resolvedOrgId = req.user.role === 'admin'
     ? (organizationId || null)
     : (req.user.organizationId || null);
@@ -15,6 +15,7 @@ const createCollection = asyncHandler(async (req, res) => {
     emergencyCallNumber,
     organizationId: resolvedOrgId,
     welfareSchedule,
+    capacity,
   });
   ApiResponse.send(res, { statusCode: httpStatus.CREATED, message: 'Collection created', data: { collection } });
 });
@@ -59,8 +60,8 @@ const deleteCollection = asyncHandler(async (req, res) => {
 
 const updateCollection = asyncHandler(async (req, res) => {
   await collectionService.getCollectionById(req.params.id, req.user);
-  const { type, name, emergencyCallNumber, welfareSchedule } = req.body;
-  const collection = await collectionService.updateCollection(req.params.id, { type, name, emergencyCallNumber, welfareSchedule });
+  const { type, name, emergencyCallNumber, welfareSchedule, capacity } = req.body;
+  const collection = await collectionService.updateCollection(req.params.id, { type, name, emergencyCallNumber, welfareSchedule, capacity });
   ApiResponse.send(res, { statusCode: httpStatus.OK, message: 'Collection updated', data: { collection } });
 });
 
@@ -82,7 +83,7 @@ const listCollectionUsers = asyncHandler(async (req, res) => {
 });
 
 const removeCollectionUser = asyncHandler(async (req, res) => {
-  const user = await collectionService.removeCollectionUser(req.params.id, req.params.userId);
+  const user = await collectionService.removeCollectionUser(req.params.id, req.params.userId, req.user);
   ApiResponse.send(res, {
     statusCode: httpStatus.OK,
     message: 'User removed from group',
@@ -90,4 +91,34 @@ const removeCollectionUser = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createCollection, listCollections, getMyCollections, getCollection, updateCollection, getCollectionDeletionImpact, deleteCollection, listCollectionUsers, removeCollectionUser };
+const assignCollectionLeaders = asyncHandler(async (req, res) => {
+  const result = await collectionService.assignCollectionLeaders(req.params.id, req.body.leaderIds, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'People Leaders updated for group',
+    data: result,
+  });
+});
+
+const addCollectionUsers = asyncHandler(async (req, res) => {
+  const result = await collectionService.addCollectionUsers(req.params.id, req.body.userIds, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Users assigned to group',
+    data: result,
+  });
+});
+
+module.exports = {
+  createCollection,
+  listCollections,
+  getMyCollections,
+  getCollection,
+  updateCollection,
+  getCollectionDeletionImpact,
+  deleteCollection,
+  listCollectionUsers,
+  removeCollectionUser,
+  assignCollectionLeaders,
+  addCollectionUsers,
+};

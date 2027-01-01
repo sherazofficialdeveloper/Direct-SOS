@@ -360,28 +360,16 @@ async function listSos(query, reqUser) {
     if (query.collectionId) filter.collectionId = query.collectionId;
     if (query.userId) filter.userId = query.userId;
   } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const leaderGroupIds = [];
-    if (reqUser.collectionId) leaderGroupIds.push(String(reqUser.collectionId));
-    if (Array.isArray(reqUser.groupMemberships)) {
-      for (const m of reqUser.groupMemberships) {
-        const cid = m?.collectionId?._id || m?.collectionId;
-        if (cid) leaderGroupIds.push(String(cid));
-      }
-    }
-    const allowedIds = [...new Set(leaderGroupIds)];
+    // People Leaders see organisation-wide SOS records (Primary + Assistance,
+    // including active, resolved, and deactivated) within their authorised organisation.
     if (query.collectionId) {
-      if (!allowedIds.includes(String(query.collectionId))) {
-        throw ApiError.forbidden('You do not have permission to access SOS records for this group');
-      }
       filter.collectionId = query.collectionId;
-      if (query.scope === 'feed') {
-        filter.userId = { $ne: reqUser.id };
-      }
-    } else if (query.scope === 'feed') {
-      filter.collectionId = { $in: allowedIds };
+    }
+    if (query.userId) {
+      filter.userId = query.userId;
+    }
+    if (query.scope === 'feed') {
       filter.userId = { $ne: reqUser.id };
-    } else {
-      filter.$or = [{ collectionId: { $in: allowedIds } }, { userId: reqUser.id }];
     }
     if (query.status && query.status !== 'all') filter.status = query.status;
   } else if (query.scope === 'feed') {
@@ -395,9 +383,7 @@ async function listSos(query, reqUser) {
     }
     const allowedGroupIds = [...new Set(userGroupIds)];
     filter.collectionId = allowedGroupIds.length > 0 ? { $in: allowedGroupIds } : '__none__';
-    filter.userId = { $ne: reqUser.id };
     filter.incidentType = { $ne: SOS_TYPES.ASSISTANT };
-    filter.status = SOS_STATUS.ACTIVE;
     if (query.status && query.status !== 'all') {
       filter.status = query.status === SOS_STATUS.DEACTIVATED ? '__none__' : query.status;
     } else {

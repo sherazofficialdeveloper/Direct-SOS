@@ -775,10 +775,6 @@ async function assertGroupManagePermission(groupId, reqUser) {
     if (String(group.organizationId) !== String(reqUser.organizationId)) {
       throw ApiError.forbidden('Cross-organization group access denied');
     }
-    const permitted = getLeaderGroupIds(reqUser);
-    if (!permitted.includes(String(group._id))) {
-      throw ApiError.forbidden('You do not have permission to manage this group');
-    }
   }
   await assertOrganizationFeature(group.organizationId, 'videoCalling');
   return group;
@@ -787,15 +783,34 @@ async function assertGroupManagePermission(groupId, reqUser) {
 async function getVideoCallConfig(query = {}, reqUser) {
   const scopeOrgId = resolveTenantScope(reqUser, query.organizationId);
   if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
-    // User role: return only their own effective permission & preference
-    const [org, group, user] = await Promise.all([
+    // User role: return only their own effective permission, preference & eligible recipients
+    const [org, group, user, leadersInOrg] = await Promise.all([
       reqUser.organizationId ? Organization.findById(reqUser.organizationId).lean() : null,
       reqUser.collectionId ? Collection.findById(reqUser.collectionId).lean() : null,
       User.findById(reqUser._id).lean(),
+      reqUser.organizationId
+        ? User.find({
+            organizationId: reqUser.organizationId,
+            deletedAt: null,
+            pendingDeletion: { $ne: true },
+            status: USER_STATUS.ACTIVE,
+            role: { $in: [ROLES.PEOPLE_LEADER, ROLES.ADMIN] },
+          })
+            .select('_id username email role status')
+            .sort({ username: 1 })
+            .lean()
+        : Promise.resolve([]),
     ]);
     return {
       agora: agoraTokenService.getPublicConfig(),
       permission: computeEffectiveVideoCallPermission({ org, group, user }),
+      selectedRecipientIds: (user?.videoCallRecipientOverrideIds || []).map((id) => String(id)),
+      eligibleRecipients: leadersInOrg.map((l) => ({
+        id: String(l._id),
+        username: l.username,
+        email: l.email,
+        role: l.role,
+      })),
     };
   }
 
@@ -803,7 +818,6 @@ async function getVideoCallConfig(query = {}, reqUser) {
   const groupFilter = {
     ...orgFilter,
     pendingDeletion: { $ne: true },
-    ...(reqUser.role === ROLES.PEOPLE_LEADER ? { _id: { $in: getLeaderGroupIds(reqUser) } } : {}),
   };
 
   const [groups, orgs] = await Promise.all([
@@ -1025,11 +1039,21 @@ async function updateIndividualUserPermissions(groupId, { userIds, enabled }, re
   return group.toJSON();
 }
 
-async function updateMyVideoCallPreference(enabled, reqUser) {
+async function updateMyVideoCallPreference(payloadOrEnabled, reqUser) {
   const user = await User.findById(reqUser._id);
   if (!user) throw ApiError.notFound('User not found');
 
-  if (enabled) {
+  const isObj = payloadOrEnabled && typeof payloadOrEnabled === 'object';
+  const enabled = isObj ? payloadOrEnabled.enabled : payloadOrEnabled;
+  const recipientIds = isObj && Array.isArray(payloadOrEnabled.recipientIds)
+    ? [...new Set(payloadOrEnabled.recipientIds.map(String).filter(Boolean))]
+    : undefined;
+
+  if (enabled === undefined && recipientIds === undefined) {
+    throw ApiError.badRequest('enabled or recipientIds is required');
+  }
+
+  if (enabled === true) {
     const [org, group] = await Promise.all([
       user.organizationId ? Organization.findById(user.organizationId).lean() : null,
       user.collectionId ? Collection.findById(user.collectionId).lean() : null,
@@ -1040,14 +1064,38 @@ async function updateMyVideoCallPreference(enabled, reqUser) {
       user: { ...user.toObject(), videoCallPreferenceEnabled: true },
     });
     if (!check.effectiveEnabled) {
-      throw ApiError.forbidden('Video calling cannot be enabled until your Organization and People Leader grant access');
+      throw ApiError.forbidden('Video calling cannot be enabled until your Organisation and People Leader grant access');
     }
   }
 
-  user.videoCallPreferenceEnabled = Boolean(enabled);
+  if (recipientIds !== undefined) {
+    if (recipientIds.length > 0) {
+      const validRecipients = await User.find({
+        _id: { $in: recipientIds },
+        organizationId: user.organizationId,
+        role: { $in: [ROLES.PEOPLE_LEADER, ROLES.ADMIN] },
+        status: USER_STATUS.ACTIVE,
+        deletedAt: null,
+        pendingDeletion: { $ne: true },
+      })
+        .select('_id')
+        .lean();
+      if (validRecipients.length !== recipientIds.length) {
+        throw ApiError.badRequest('All selected recipients must be active People Leaders in your organisation');
+      }
+    }
+    user.videoCallRecipientOverrideIds = recipientIds;
+  }
+
+  if (typeof enabled === 'boolean') {
+    user.videoCallPreferenceEnabled = enabled;
+  }
   await user.save();
 
-  return { videoCallPreferenceEnabled: user.videoCallPreferenceEnabled };
+  return {
+    videoCallPreferenceEnabled: user.videoCallPreferenceEnabled,
+    selectedRecipientIds: (user.videoCallRecipientOverrideIds || []).map((id) => String(id)),
+  };
 }
 
 async function listVideoCallHistory(query = {}, reqUser) {
@@ -1093,8 +1141,8 @@ async function listVideoCallHistory(query = {}, reqUser) {
 }
 
 async function toggleOrganizationVideoCalling(payload = {}, reqUser) {
-  if (reqUser.role !== ROLES.ADMIN) {
-    throw ApiError.forbidden('Only Super Admin can toggle organization video calling');
+  if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
+    throw ApiError.forbidden('Only Super Admin or People Leader can toggle organisation video calling');
   }
   if (typeof payload.enabled !== 'boolean') {
     throw ApiError.badRequest('enabled must be a boolean');
@@ -1105,7 +1153,16 @@ async function toggleOrganizationVideoCalling(payload = {}, reqUser) {
     code: { $not: /^enforix$/i },
   };
   let targetFilter = { ...enforixFilter };
-  if (!payload.allOrganizations) {
+  if (reqUser.role === ROLES.PEOPLE_LEADER) {
+    if (payload.allOrganizations) {
+      throw ApiError.forbidden('People Leaders cannot toggle video calling across all organisations');
+    }
+    const targetOrgId = payload.organizationId || reqUser.organizationId;
+    if (!targetOrgId || String(targetOrgId) !== String(reqUser.organizationId)) {
+      throw ApiError.forbidden('Cross-organisation video calling toggle denied');
+    }
+    targetFilter._id = new mongoose.Types.ObjectId(String(reqUser.organizationId));
+  } else if (!payload.allOrganizations) {
     if (!payload.organizationId || !mongoose.Types.ObjectId.isValid(payload.organizationId)) {
       throw ApiError.badRequest('Valid organizationId is required when allOrganizations is false');
     }

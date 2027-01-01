@@ -43,6 +43,7 @@ const locationSchema = new Schema(
   {
     latitude: { type: Number, default: null },
     longitude: { type: Number, default: null },
+    address: { type: String, trim: true, default: '' },
     accuracy: { type: Number, default: null },
     capturedAt: { type: Date, default: null },
     source: { type: String, default: null },
@@ -78,6 +79,7 @@ const liveLocationSchema = new Schema(
     lastLocation: {
       latitude: { type: Number, default: null },
       longitude: { type: Number, default: null },
+    address: { type: String, trim: true, default: '' },
       accuracy: { type: Number, default: null },
       capturedAt: { type: Date, default: null },
       source: { type: String, default: null },

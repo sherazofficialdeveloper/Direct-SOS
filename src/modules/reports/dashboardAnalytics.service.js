@@ -73,28 +73,16 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   if (dateRange.endDate) createdRange.$lte = dateRange.endDate;
   const hasDateRange = Object.keys(createdRange).length > 0;
 
-  const leaderGroupIds = isAdmin
-    ? []
-    : getLeaderPermittedCollectionIds(reqUser).map((id) => new mongoose.Types.ObjectId(id));
-
-  // User scope
+  // User scope: People Leaders see organisation-wide Users, People Leaders & Groups in their authorised organisation
   const baseUserFilter = {
     ...orgFilter,
     deletedAt: null,
     pendingDeletion: { $ne: true },
   };
-  if (!isAdmin && leaderGroupIds.length > 0) {
-    baseUserFilter.role = ROLES.USER;
-    baseUserFilter.$or = [
-      { collectionId: { $in: leaderGroupIds } },
-      { 'groupMemberships.collectionId': { $in: leaderGroupIds } },
-    ];
-  }
 
   const groupFilter = {
     ...orgFilter,
     pendingDeletion: { $ne: true },
-    ...(!isAdmin && leaderGroupIds.length > 0 ? { _id: { $in: leaderGroupIds } } : {}),
   };
 
   // Organization summary (Super Admin only)
@@ -139,18 +127,6 @@ async function getDashboardAnalytics(query = {}, reqUser) {
       { role: ROLES.PEOPLE_LEADER },
       { 'groupMemberships.role': { $in: ['boss', 'people leader'] } },
     ],
-    ...(!isAdmin && leaderGroupIds.length > 0
-      ? {
-          $and: [
-            {
-              $or: [
-                { collectionId: { $in: leaderGroupIds } },
-                { 'groupMemberships.collectionId': { $in: leaderGroupIds } },
-              ],
-            },
-          ],
-        }
-      : {}),
   };
 
   const [totalUsers, activeUsers, totalPeopleLeaders, totalGroups] = await Promise.all([
@@ -160,44 +136,44 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     Collection.countDocuments(groupFilter),
   ]);
 
-  // Scoped user IDs for People Leader incident/check-in/consent queries
-  let scopedUserIds = null;
-  if (!isAdmin) {
-    if (leaderGroupIds.length === 0) {
-      scopedUserIds = [];
-    } else {
-      const leaderUsers = await User.find({ ...baseUserFilter, role: ROLES.USER }).select('_id').lean();
-      scopedUserIds = leaderUsers.map((u) => u._id);
-    }
-  }
-
   const sosFilter = {
     ...orgFilter,
+    pendingDeletion: { $ne: true },
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
   };
 
   const checkInFilter = {
     ...orgFilter,
-    ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin ? { userId: { $in: scopedUserIds } } : {}),
+    pendingDeletion: { $ne: true },
+    ...(hasDateRange ? { checkInAt: createdRange } : {}),
   };
 
   const welfareFilter = {
     ...orgFilter,
+    pendingDeletion: { $ne: true },
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
   };
 
   const yellowFilter = {
     ...orgFilter,
+    pendingDeletion: { $ne: true },
     ...(hasDateRange ? { createdAt: createdRange } : {}),
-    ...(!isAdmin && leaderGroupIds.length > 0 ? { collectionId: { $in: leaderGroupIds } } : {}),
+  };
+
+  const aggOrgFilter = orgScope && mongoose.Types.ObjectId.isValid(String(orgScope))
+    ? { organizationId: new mongoose.Types.ObjectId(String(orgScope)) }
+    : orgFilter;
+
+  const aggSosFilter = {
+    ...aggOrgFilter,
+    pendingDeletion: { $ne: true },
+    ...(hasDateRange ? { createdAt: createdRange } : {}),
   };
 
   const [
     totalSos,
     activeSos,
+    deactivatedSos,
     primarySos,
     assistantSos,
     checkInTotal,
@@ -209,9 +185,13 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     yellowCodeActive,
     recentSosDocs,
     recentAuditDocs,
+    topGroupAgg,
+    topUserAgg,
+    topLocationAgg,
   ] = await Promise.all([
     Sos.countDocuments(sosFilter),
     Sos.countDocuments({ ...sosFilter, status: 'active' }),
+    Sos.countDocuments({ ...sosFilter, status: 'deactivated' }),
     Sos.countDocuments({ ...sosFilter, incidentType: { $ne: SOS_TYPES.ASSISTANT } }),
     Sos.countDocuments({ ...sosFilter, incidentType: SOS_TYPES.ASSISTANT }),
     CheckIn.countDocuments(checkInFilter),
@@ -237,6 +217,53 @@ async function getDashboardAnalytics(query = {}, reqUser) {
           .limit(5)
           .lean()
       : Promise.resolve([]),
+    Sos.aggregate([
+      { $match: { ...aggSosFilter, collectionId: { $ne: null } } },
+      { $group: { _id: '$collectionId', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 1 },
+      { $lookup: { from: 'collections', localField: '_id', foreignField: '_id', as: 'group' } },
+      { $unwind: { path: '$group', preserveNullAndEmptyArrays: true } },
+    ]),
+    Sos.aggregate([
+      { $match: { ...aggSosFilter, userId: { $ne: null } } },
+      { $group: { _id: '$userId', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 1 },
+      { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'user' } },
+      { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
+    ]),
+    Sos.aggregate([
+      {
+        $match: {
+          ...aggSosFilter,
+          $or: [
+            { 'location.address': { $exists: true, $nin: ['', null] } },
+            { 'location.latitude': { $ne: null }, 'location.longitude': { $ne: null } },
+          ],
+        },
+      },
+      {
+        $project: {
+          locationLabel: {
+            $cond: [
+              { $and: [{ $ne: ['$location.address', null] }, { $ne: ['$location.address', ''] }] },
+              '$location.address',
+              {
+                $concat: [
+                  { $toString: { $round: ['$location.latitude', 3] } },
+                  ', ',
+                  { $toString: { $round: ['$location.longitude', 3] } },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      { $group: { _id: '$locationLabel', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 1 },
+    ]),
   ]);
 
   // Consent & Option A App Access Exception counts (on active users in scope)
@@ -313,10 +340,6 @@ async function getDashboardAnalytics(query = {}, reqUser) {
   const sixMonthsAgo = new Date(Date.UTC(trendEnd.getUTCFullYear(), trendEnd.getUTCMonth() - 5, 1));
   const trendRange = { $gte: sixMonthsAgo, $lte: trendEnd };
 
-  const aggOrgFilter = orgScope && mongoose.Types.ObjectId.isValid(String(orgScope))
-    ? { organizationId: new mongoose.Types.ObjectId(String(orgScope)) }
-    : orgFilter;
-
   const aggregateMonthly = (Model, extraMatch, dateField = 'createdAt') =>
     Model.aggregate([
       { $match: { ...extraMatch, pendingDeletion: { $ne: true }, [dateField]: trendRange } },
@@ -329,10 +352,10 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     ]);
 
   const [sosTrend, checkInTrend, welfareTrend, yellowTrend] = await Promise.all([
-    aggregateMonthly(Sos, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
-    aggregateMonthly(CheckIn, { ...aggOrgFilter, ...(!isAdmin ? { userId: { $in: scopedUserIds } } : {}) }, 'checkInAt'),
-    aggregateMonthly(WelfareCheckCycle, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
-    aggregateMonthly(YellowCode, { ...aggOrgFilter, ...(!isAdmin ? { collectionId: { $in: leaderGroupIds } } : {}) }),
+    aggregateMonthly(Sos, { ...aggOrgFilter }),
+    aggregateMonthly(CheckIn, { ...aggOrgFilter }, 'checkInAt'),
+    aggregateMonthly(WelfareCheckCycle, { ...aggOrgFilter }),
+    aggregateMonthly(YellowCode, { ...aggOrgFilter }),
   ]);
 
   const toMap = (arr) => new Map(arr.map((x) => [x._id, x.count]));
@@ -367,8 +390,19 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     incidents: {
       totalSos,
       activeSos,
+      resolvedSos: Math.max(0, totalSos - activeSos - deactivatedSos),
+      deactivatedSos,
       primarySos,
       assistantSos,
+      topGroup: topGroupAgg[0]
+        ? { id: String(topGroupAgg[0]._id), name: topGroupAgg[0].group?.name || 'Group', count: topGroupAgg[0].count }
+        : null,
+      topUser: topUserAgg[0]
+        ? { id: String(topUserAgg[0]._id), name: topUserAgg[0].user?.fullName || topUserAgg[0].user?.username || 'Member', count: topUserAgg[0].count }
+        : null,
+      topLocation: topLocationAgg[0]
+        ? { name: topLocationAgg[0]._id, count: topLocationAgg[0].count }
+        : null,
     },
     safety: {
       checkInTotal,

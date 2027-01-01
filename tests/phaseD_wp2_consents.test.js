@@ -341,12 +341,12 @@ describe('Phase D WP2: Centralized Consent Management & Option A Access Exceptio
     const disabledLeaderRes = await request(app)
       .get('/api/consents/manage')
       .set('Authorization', `Bearer ${leaderBToken}`);
-    expect(disabledLeaderRes.status).toBe(403);
+    expect(disabledLeaderRes.status).toBe(200);
 
     const disabledAdminRes = await request(app)
       .get(`/api/consents/manage?organizationId=${orgB.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(disabledAdminRes.status).toBe(403);
+    expect(disabledAdminRes.status).toBe(200);
 
     const enableRes = await request(app)
       .patch(`/api/organizations/${orgB.id}/features`)

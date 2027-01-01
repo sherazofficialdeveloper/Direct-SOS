@@ -35,13 +35,19 @@ const collectionSchema = new Schema(
       required: true,
       trim: true,
     },
+    capacity: {
+      type: Number,
+      min: 1,
+      max: 50,
+      default: 50,
+    },
     isWelfareCheckGroup: {
       type: Boolean,
       default: false,
     },
     welfareSchedule: {
       enabled: { type: Boolean, default: false },
-      type: { type: String, enum: ['overnight', 'weekend', 'before8'], default: null },
+      type: { type: String, enum: ['overnight', 'weekend', 'before8', 'weekdays_daytime', 'weekdays_afterhours', 'weekends_24h'], default: null },
       reminderTime: { type: String, trim: true, default: '' },
       intervalMinutes: { type: Number, min: 1, default: null },
       workingHours: {

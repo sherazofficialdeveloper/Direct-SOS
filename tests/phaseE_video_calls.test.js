@@ -311,12 +311,12 @@ describe('Phase E: SOS-Triggered Agora One-to-One Video Calling & Forwarding', (
       });
     expect(resDup.status).toBe(400);
 
-    // Leader A1 managing Group A Other (unassigned)
-    const resUnassigned = await request(app)
+    // Leader A1 managing Group A Other (same authorised organisation, shared with Admin)
+    const resSameOrg = await request(app)
       .patch(`/api/video-calls/groups/${groupAOther._id}/settings`)
       .set('Authorization', `Bearer ${leaderA1Token}`)
       .send({ allowAllUsers: true });
-    expect(resUnassigned.status).toBe(403);
+    expect(resSameOrg.status).toBe(200);
   });
 
   it('initiates SOS-triggered Agora call automatically, prevents duplicates, forwards sequentially on reject/timeout, handles atomic accept, and offers Option C SIM fallback', async () => {

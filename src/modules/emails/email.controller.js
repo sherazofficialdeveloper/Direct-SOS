@@ -12,6 +12,15 @@ const getHealth = asyncHandler(async (req, res) => {
   });
 });
 
+const listRecipients = asyncHandler(async (req, res) => {
+  const result = await emailService.listEmailRecipients(req.query, req.user);
+  ApiResponse.send(res, {
+    statusCode: httpStatus.OK,
+    message: 'Email recipients retrieved',
+    data: result,
+  });
+});
+
 const listLogs = asyncHandler(async (req, res) => {
   const result = await emailService.listEmailLogs(req.query, req.user);
   ApiResponse.send(res, {
@@ -88,6 +97,7 @@ const resendWebhook = asyncHandler(async (req, res) => {
 
 module.exports = {
   getHealth,
+  listRecipients,
   listLogs,
   retryLog,
   deleteLog,

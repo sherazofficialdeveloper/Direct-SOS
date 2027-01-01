@@ -134,44 +134,38 @@ async function createForSos(sos, { user, collection }) {
  */
 async function listForUser(userId, query = {}) {
   const { page, limit, skip } = parsePagination(query);
-  const filter = { recipientUserId: userId };
+  const filter = { recipientUserId: userId, pendingDeletion: { $ne: true } };
   if (String(query.unreadOnly) === 'true') filter.isRead = false;
 
   const onlyActive = String(query.onlyActive) === 'true';
 
-  if (onlyActive) {
-    // User-facing notification lists must exclude deactivated SOS records,
-    // and their pagination/badge total must reflect that filtered set too.
-    // Populate first, then paginate the active records so an inactive SOS
-    // cannot leave a stale notification/count behind because it occupied a
-    // page slot.
-    const allItems = await Notification.find(filter)
-      .populate({ path: 'sosId', select: 'status emergencyMessage components liveLocation location emergencyToken' })
-      .sort({ createdAt: -1 });
-    const activeItems = allItems.filter((n) => n.sosId && n.sosId.status === SOS_STATUS.ACTIVE);
-    const pagedItems = activeItems.slice(skip, skip + limit);
-    return {
-      items: pagedItems,
-      meta: buildPaginationMeta({ page, limit, total: activeItems.length }),
-    };
-  }
+  const allItems = await Notification.find(filter)
+    .populate({ path: 'sosId', select: 'status pendingDeletion emergencyMessage components liveLocation location emergencyToken' })
+    .sort({ createdAt: -1 });
 
-  const [items, total] = await Promise.all([
-    Notification.find(filter)
-      .populate({ path: 'sosId', select: 'status emergencyMessage components liveLocation location emergencyToken' })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit),
-    Notification.countDocuments(filter),
-  ]);
-  const unreadCount = await Notification.countDocuments({
-    recipientUserId: userId,
-    isRead: false,
+  const visibleItems = allItems.filter((n) => {
+    if (onlyActive) {
+      return n.sosId && n.sosId.status === SOS_STATUS.ACTIVE && !n.sosId.pendingDeletion;
+    }
+    if (n.sosId?.pendingDeletion) {
+      return false;
+    }
+    return true;
   });
+
+  const pagedItems = visibleItems.slice(skip, skip + limit);
+  const unreadCount = onlyActive
+    ? visibleItems.filter((n) => !n.isRead).length
+    : (await Notification.find({ recipientUserId: userId, isRead: false, pendingDeletion: { $ne: true } })
+        .populate({ path: 'sosId', select: 'status pendingDeletion' })
+        .lean())
+        .filter((n) => !n.sosId || (n.sosId.status === SOS_STATUS.ACTIVE && !n.sosId.pendingDeletion))
+        .length;
+
   return {
-    items,
+    items: pagedItems,
     meta: {
-      ...buildPaginationMeta({ page, limit, total }),
+      ...buildPaginationMeta({ page, limit, total: visibleItems.length }),
       unreadCount,
     },
   };

@@ -78,21 +78,28 @@ function attachWebSocketServer(httpServer) {
 
         if (payload.deviceId) {
           const device = await Device.findOne({ deviceId: payload.deviceId })
-            .select('status sessionRevokedBefore');
-          if (device && device.status === Device.DEVICE_STATUS.BLOCKED) {
-            ws.close(4003, 'Device blocked');
-            return;
-          }
-          const issuedAtMs = typeof payload.deviceIssuedAtMs === 'number'
-            ? payload.deviceIssuedAtMs
-            : (typeof payload.iat === 'number' ? payload.iat * 1000 : null);
-          if (
-            device?.sessionRevokedBefore &&
-            issuedAtMs !== null &&
-            issuedAtMs < device.sessionRevokedBefore.getTime()
-          ) {
-            ws.close(4003, 'Device session revoked');
-            return;
+            .select('status sessionRevokedBefore associatedUsers');
+          if (device) {
+            const assoc = Array.isArray(device.associatedUsers)
+              ? device.associatedUsers.find((a) => String(a.userId) === String(user._id))
+              : null;
+            const effectiveStatus = assoc?.status || device.status;
+            const effectiveRevokedBefore = assoc?.sessionRevokedBefore || device.sessionRevokedBefore;
+            if (effectiveStatus === Device.DEVICE_STATUS.BLOCKED) {
+              ws.close(4003, 'Device account deactivated');
+              return;
+            }
+            const issuedAtMs = typeof payload.deviceIssuedAtMs === 'number'
+              ? payload.deviceIssuedAtMs
+              : (typeof payload.iat === 'number' ? payload.iat * 1000 : null);
+            if (
+              effectiveRevokedBefore &&
+              issuedAtMs !== null &&
+              issuedAtMs < effectiveRevokedBefore.getTime()
+            ) {
+              ws.close(4003, 'Device session revoked');
+              return;
+            }
           }
         }
 
@@ -212,6 +219,27 @@ function disconnectDeviceClients(deviceId, reason = 'Device session revoked') {
   return closedCount;
 }
 
+function disconnectDeviceUserClients(deviceId, userId, reason = 'Account deactivated on this device') {
+  if (!wss || !deviceId || !userId) return 0;
+  const targetDeviceId = String(deviceId);
+  const targetUserId = String(userId);
+  let closedCount = 0;
+  for (const client of wss.clients) {
+    if (
+      String(client.clientContext?.deviceId || '') === targetDeviceId &&
+      String(client.clientContext?.userId || '') === targetUserId
+    ) {
+      try {
+        client.close(4003, reason);
+        closedCount += 1;
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  return closedCount;
+}
+
 function closeWebSocketServer() {
   if (!wss) return;
   for (const client of wss.clients) {
@@ -235,6 +263,7 @@ module.exports = {
   disconnectOrganizationClients,
   disconnectUserClients,
   disconnectDeviceClients,
+  disconnectDeviceUserClients,
   closeWebSocketServer,
 };
 

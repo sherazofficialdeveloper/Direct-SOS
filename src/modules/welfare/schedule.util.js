@@ -70,7 +70,17 @@ function typeWindows(type, scheduleTime, localDayEpoch) {
     const day = localDayEpoch + offset * 86_400_000;
     if (type === 'overnight') {
       windows.push({start: dateAt(day, 18 * 60), end: dateAt(day + 86_400_000, 8 * 60)});
-    } else if (type === 'weekend') {
+    } else if (type === 'weekdays_daytime') {
+      const weekday = new Date(day).getUTCDay();
+      if (weekday >= 1 && weekday <= 5) {
+        windows.push({start: dateAt(day, 8 * 60), end: dateAt(day, 17 * 60)});
+      }
+    } else if (type === 'weekdays_afterhours') {
+      const weekday = new Date(day).getUTCDay();
+      if (weekday >= 1 && weekday <= 5) {
+        windows.push({start: dateAt(day, 17 * 60), end: dateAt(day + 86_400_000, 8 * 60)});
+      }
+    } else if (type === 'weekend' || type === 'weekends_24h') {
       const weekday = new Date(day).getUTCDay();
       const saturday = day + ((6 - weekday + 7) % 7) * 86_400_000;
       windows.push({start: saturday, end: saturday + 2 * 86_400_000});

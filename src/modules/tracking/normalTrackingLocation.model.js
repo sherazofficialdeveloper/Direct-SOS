@@ -30,6 +30,7 @@ const normalTrackingLocationSchema = new Schema(
     accuracy: { type: Number, default: null },
     capturedAt: { type: Date, required: true },
     source: { type: String, default: null },
+    retentionExpiresAt: { type: Date, default: null },
     createdAt: { type: Date, default: Date.now, required: true },
   },
   {
@@ -49,8 +50,8 @@ const normalTrackingLocationSchema = new Schema(
 normalTrackingLocationSchema.index({ sessionId: 1, capturedAt: -1 });
 normalTrackingLocationSchema.index({ userId: 1, capturedAt: -1 });
 normalTrackingLocationSchema.index({ organizationId: 1, capturedAt: -1 });
-// 30-day automatic TTL deletion on NormalTrackingLocations only
-normalTrackingLocationSchema.index({ createdAt: 1 }, { expireAfterSeconds: NORMAL_TRACKING_TTL_SECONDS });
+// 30-day automatic TTL deletion on NormalTrackingLocations only when retentionExpiresAt is set
+normalTrackingLocationSchema.index({ retentionExpiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const NormalTrackingLocation = mongoose.model('NormalTrackingLocation', normalTrackingLocationSchema);
 

@@ -51,7 +51,9 @@ const updateIndividualPermissionsValidation = [
 ];
 
 const updateUserPreferenceValidation = [
-  body('enabled').isBoolean().withMessage('enabled boolean is required'),
+  body('enabled').optional().isBoolean().withMessage('enabled must be a boolean'),
+  body('recipientIds').optional().isArray().withMessage('recipientIds must be an array'),
+  body('recipientIds.*').optional().isMongoId().withMessage('Invalid recipient ID'),
 ];
 
 const listHistoryValidation = [

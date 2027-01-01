@@ -320,25 +320,10 @@ async function listUsers(query = {}, reqUser = null) {
       andConditions.push(orgFilter);
     }
     if (reqUser.role === ROLES.PEOPLE_LEADER) {
-      const leaderGroupIds = [];
-      if (reqUser.collectionId) leaderGroupIds.push(String(reqUser.collectionId?._id || reqUser.collectionId));
-      if (Array.isArray(reqUser.groupMemberships)) {
-        for (const m of reqUser.groupMemberships) {
-          const cid = m?.collectionId?._id || m?.collectionId;
-          if (cid) leaderGroupIds.push(String(cid));
-        }
-      }
-      const uniqueGroupIds = [...new Set(leaderGroupIds)].map((id) =>
-        mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : id
-      );
-      andConditions.push({
-        $or: [
-          { _id: mongoose.Types.ObjectId.isValid(String(reqUser.id)) ? new mongoose.Types.ObjectId(String(reqUser.id)) : reqUser.id },
-          ...(uniqueGroupIds.length > 0
-            ? [{ collectionId: { $in: uniqueGroupIds } }, { 'groupMemberships.collectionId': { $in: uniqueGroupIds } }]
-            : []),
-        ],
-      });
+      // People Leaders can view all non-admin users (Users and People Leaders)
+      // within their own authorized organization, regardless of who created them
+      // or whether they are already assigned to a group.
+      andConditions.push({ role: { $ne: ROLES.ADMIN } });
     }
   } else if (query.organizationId) {
     andConditions.push({ organizationId: query.organizationId });
@@ -367,7 +352,7 @@ async function listUsers(query = {}, reqUser = null) {
   if (query.search) {
     const regex = new RegExp(escapeRegex(query.search), 'i');
     andConditions.push({
-      $or: [{ username: regex }, { mobileNumber: regex }, { email: regex }],
+      $or: [{ fullName: regex }, { username: regex }, { mobileNumber: regex }, { email: regex }],
     });
   }
 

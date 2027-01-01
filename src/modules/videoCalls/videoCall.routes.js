@@ -35,7 +35,7 @@ router.post('/:id/sim-fallback', simFallbackValidation, validateRequest, videoCa
 
 router.patch(
   '/organization-toggle',
-  authorize(ROLES.ADMIN),
+  authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER),
   videoCallController.toggleOrganizationVideoCalling
 );
 router.patch(

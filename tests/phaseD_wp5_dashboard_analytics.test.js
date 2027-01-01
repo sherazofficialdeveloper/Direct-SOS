@@ -278,14 +278,14 @@ describe('Phase D WP5: Super Admin & People Leader Dashboard Analytics', () => {
     expect(leaderRes.status).toBe(200);
     const data = leaderRes.body.data.analytics;
     expect(data.organizations).toBeNull();
-    expect(data.people.totalGroups).toBe(1);
-    expect(data.people.totalUsers).toBe(1);
-    expect(data.incidents.totalSos).toBe(1);
-    expect(data.incidents.assistantSos).toBe(0);
+    expect(data.people.totalGroups).toBe(2);
+    expect(data.people.totalUsers).toBe(2);
+    expect(data.incidents.totalSos).toBe(2);
+    expect(data.incidents.assistantSos).toBe(1);
     expect(data.safety.checkInTotal).toBe(1);
     expect(data.safety.welfareTotal).toBe(1);
     expect(data.safety.yellowCodeTotal).toBe(1);
-    expect(data.consents).toEqual({ accepted: 1, pending: 0, exceptions: 0 });
+    expect(data.consents).toEqual({ accepted: 1, pending: 0, exceptions: 1 });
   });
 
   it('handles empty datasets and rejects invalid date presets cleanly', async () => {

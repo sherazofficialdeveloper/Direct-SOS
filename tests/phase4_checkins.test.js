@@ -101,12 +101,12 @@ describe('Phase 4: Check-In / Check-Out', () => {
     expect(unavailRes.body.data.checkIn.checkInLocation.status).toBe('unavailable');
     expect(unavailRes.body.data.checkIn.checkInLocation.latitude).toBeNull();
 
-    // Leader only sees Team A (1 record)
+    // Leader sees organisation-wide check-ins (both Team A and Team B)
     const leaderList = await request(app)
       .get('/api/check-ins')
       .set('Authorization', `Bearer ${leaderToken}`);
     expect(leaderList.status).toBe(200);
-    expect(leaderList.body.data.checkIns).toHaveLength(1);
+    expect(leaderList.body.data.checkIns).toHaveLength(2);
 
     // Admin sees both via /api/reports?category=check_in_out
     const reportRes = await request(app)

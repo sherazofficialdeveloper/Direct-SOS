@@ -47,9 +47,21 @@ const recordIdParamValidation = [
   param('id').isMongoId().withMessage('Invalid consent record id'),
 ];
 
+const rejectConsentValidation = [
+  body('agreementId').isMongoId().withMessage('Valid agreementId is required'),
+  body('reason').optional({ nullable: true }).isString().trim().isLength({ max: 500 }),
+];
+
+const withdrawConsentValidation = [
+  body('agreementKey').optional().isString().trim().isLength({ min: 2, max: 80 }),
+  body('reason').optional({ nullable: true }).isString().trim().isLength({ max: 500 }),
+];
+
 module.exports = {
   createAgreementValidation,
   acceptConsentValidation,
+  rejectConsentValidation,
+  withdrawConsentValidation,
   grantExceptionValidation,
   revokeExceptionValidation,
   manageConsentsQueryValidation,

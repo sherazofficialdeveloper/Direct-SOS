@@ -141,7 +141,7 @@ async function send({ to, subject, body, html, attachments }) {
 
     const transporter = getTransporter();
     const mailOptions = {
-      from: env.email.from,
+      from: normalizeFromAddress(env.email.from),
       to: safeTo,
       subject: safeSubject,
       text: body,

@@ -161,7 +161,7 @@ describe('Phase D WP3: Invitations, Excel .xlsx Import/Export & Monthly Reports'
       expect(sendSpy).toHaveBeenCalledTimes(1);
       const emailPayload = sendSpy.mock.calls[0][0];
       expect(emailPayload.body).not.toMatch(/password:/i);
-      expect(emailPayload.body).toContain('24 hours');
+      expect(emailPayload.body).toContain('72 hours');
 
       const rawToken = extractTokenFromEmailCall(sendSpy, 0);
       expect(rawToken).toBeTruthy();

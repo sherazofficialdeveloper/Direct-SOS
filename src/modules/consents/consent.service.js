@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Agreement = require('./agreement.model');
 const ConsentRecord = require('./consentRecord.model');
 const AppAccessException = require('./appAccessException.model');
@@ -140,47 +141,67 @@ async function getApplicableAgreements(organizationId = null) {
   }));
 }
 
-async function getUserConsentStatus(userId, organizationId = null) {
-  if (organizationId) {
-    const org = await Organization.findById(organizationId).select('features').lean();
-    if (org && org.features?.consentManagement?.enabled !== true) {
-      return {
-        enabled: false,
-        agreements: [],
-        pendingAgreements: [],
-        acceptedRecords: [],
-        hasActiveAppAccessException: false,
-        requiresConsentGate: false,
-        locationTrackingConsented: true,
-      };
-    }
+async function stopActiveNormalTrackingForUser(userId, reqUser, reason) {
+  const NormalTrackingSession = mongoose.models.NormalTrackingSession;
+  if (!NormalTrackingSession) return;
+  const activeSessions = await NormalTrackingSession.find({ userId, status: 'active' });
+  for (const s of activeSessions) {
+    s.status = 'stopped_by_user';
+    s.stoppedAt = new Date();
+    s.stoppedByUserId = reqUser._id || userId;
+    s.stoppedByName = reqUser.username || 'User';
+    s.stoppedByRole = reqUser.role || 'user';
+    s.stopReason = reason;
+    s.stopSource = 'consent_revoked';
+    await s.save();
   }
+}
+
+async function getUserConsentStatus(userId, organizationId = null) {
   const agreements = await getApplicableAgreements(organizationId);
   const mandatoryAgreements = agreements.filter((a) => a.mandatory);
 
   const [records, activeException] = await Promise.all([
-    ConsentRecord.find({ userId }).sort({ acceptedAt: -1 }).lean(),
+    ConsentRecord.find({ userId }).sort({ updatedAt: -1, acceptedAt: -1 }).lean(),
     AppAccessException.findOne({ userId, status: EXCEPTION_STATUS.ACTIVE }).sort({ grantedAt: -1 }).lean(),
   ]);
 
-  const acceptedByKeyVersion = new Set(records.map((r) => `${r.agreementKey}:${r.agreementVersion}`));
+  const latestByKeyVersion = new Map();
+  for (const r of records) {
+    const kv = `${r.agreementKey}:${r.agreementVersion}`;
+    if (!latestByKeyVersion.has(kv)) latestByKeyVersion.set(kv, r);
+  }
+  const acceptedByKeyVersion = new Set(
+    Array.from(latestByKeyVersion.entries())
+      .filter(([, r]) => (r.decision || 'accepted') === 'accepted')
+      .map(([kv]) => kv)
+  );
   const pendingAgreements = mandatoryAgreements.filter(
     (ag) => !acceptedByKeyVersion.has(`${ag.key}:${ag.version}`)
   );
 
   const locationAgreement = agreements.find((a) => a.key === 'location_tracking') || null;
+  const locationRecord = locationAgreement
+    ? latestByKeyVersion.get(`${locationAgreement.key}:${locationAgreement.version}`) || null
+    : null;
   const locationTrackingConsented = locationAgreement
-    ? acceptedByKeyVersion.has(`${locationAgreement.key}:${locationAgreement.version}`)
+    ? Boolean(locationRecord && (locationRecord.decision || 'accepted') === 'accepted')
     : true;
 
   return {
     agreements,
     pendingAgreements,
-    acceptedRecords: records.map((r) => ({ ...r, id: String(r._id) })),
+    acceptedRecords: records
+      .filter((r) => (r.decision || 'accepted') === 'accepted')
+      .map((r) => ({ ...r, id: String(r._id) })),
+    rejectedRecords: records
+      .filter((r) => r.decision === 'rejected' || r.decision === 'withdrawn')
+      .map((r) => ({ ...r, id: String(r._id) })),
     activeException: activeException ? { ...activeException, id: String(activeException._id) } : null,
     hasActiveAppAccessException: Boolean(activeException),
     requiresConsentGate: pendingAgreements.length > 0 && !activeException,
     locationTrackingConsented,
+    locationDecision: locationRecord?.decision || (locationTrackingConsented ? 'accepted' : 'pending'),
   };
 }
 
@@ -195,9 +216,6 @@ async function acceptConsent({ agreementId, acceptedCheckbox, signatureData }, r
   }
 
   const userOrgId = reqUser.organizationId ? String(reqUser.organizationId) : null;
-  if (userOrgId) {
-    await assertOrganizationFeature(userOrgId, 'consentManagement');
-  }
   if (agreement.organizationId && String(agreement.organizationId) !== userOrgId) {
     throw ApiError.forbidden('This agreement does not belong to your organization');
   }
@@ -207,7 +225,7 @@ async function acceptConsent({ agreementId, acceptedCheckbox, signatureData }, r
     agreementKey: agreement.key,
     agreementVersion: agreement.version,
   });
-  if (existing) {
+  if (existing && (existing.decision || 'accepted') === 'accepted') {
     throw ApiError.conflict('You have already accepted this agreement version');
   }
 
@@ -222,26 +240,44 @@ async function acceptConsent({ agreementId, acceptedCheckbox, signatureData }, r
   });
 
   let record;
-  try {
-    record = await ConsentRecord.create({
-      userId: reqUser._id,
-      organizationId: reqUser.organizationId || null,
-      agreementId: agreement._id,
-      agreementKey: agreement.key,
-      agreementVersion: agreement.version,
-      agreementContentHash: agreement.contentHash,
-      acceptedCheckbox: true,
-      signatureStorageRef: storageRef,
-      signatureMimeType: 'image/svg+xml',
-      signatureHash,
-      signatureByteLength: buffer.length,
-      acceptedAt: new Date(),
-    });
-  } catch (err) {
-    if (err && err.code === 11000) {
-      throw ApiError.conflict('You have already accepted this agreement version');
+  if (existing) {
+    existing.decision = 'accepted';
+    existing.decisionReason = '';
+    existing.acceptedCheckbox = true;
+    existing.agreementTextSnapshot = agreement.content;
+    existing.agreementContentHash = agreement.contentHash;
+    existing.signatureStorageRef = storageRef;
+    existing.signatureMimeType = 'image/svg+xml';
+    existing.signatureHash = signatureHash;
+    existing.signatureByteLength = buffer.length;
+    existing.acceptedAt = new Date();
+    existing.rejectedAt = null;
+    existing.withdrawnAt = null;
+    record = await existing.save();
+  } else {
+    try {
+      record = await ConsentRecord.create({
+        userId: reqUser._id,
+        organizationId: reqUser.organizationId || null,
+        agreementId: agreement._id,
+        agreementKey: agreement.key,
+        agreementVersion: agreement.version,
+        agreementContentHash: agreement.contentHash,
+        agreementTextSnapshot: agreement.content,
+        decision: 'accepted',
+        acceptedCheckbox: true,
+        signatureStorageRef: storageRef,
+        signatureMimeType: 'image/svg+xml',
+        signatureHash,
+        signatureByteLength: buffer.length,
+        acceptedAt: new Date(),
+      });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        throw ApiError.conflict('You have already accepted this agreement version');
+      }
+      throw err;
     }
-    throw err;
   }
 
   await auditService.recordAuditEvent({
@@ -264,6 +300,108 @@ async function acceptConsent({ agreementId, acceptedCheckbox, signatureData }, r
   return record;
 }
 
+async function rejectConsent({ agreementId, reason = '' }, reqUser) {
+  const agreement = await Agreement.findById(agreementId);
+  if (!agreement || !agreement.isActive) {
+    throw ApiError.notFound('Active agreement not found');
+  }
+  const userOrgId = reqUser.organizationId ? String(reqUser.organizationId) : null;
+  if (agreement.organizationId && String(agreement.organizationId) !== userOrgId) {
+    throw ApiError.forbidden('This agreement does not belong to your organization');
+  }
+
+  const now = new Date();
+  let record = await ConsentRecord.findOne({
+    userId: reqUser._id,
+    agreementKey: agreement.key,
+    agreementVersion: agreement.version,
+  });
+
+  if (record) {
+    record.decision = 'rejected';
+    record.decisionReason = String(reason || '').trim();
+    record.acceptedCheckbox = false;
+    record.agreementTextSnapshot = agreement.content;
+    record.rejectedAt = now;
+    await record.save();
+  } else {
+    record = await ConsentRecord.create({
+      userId: reqUser._id,
+      organizationId: reqUser.organizationId || null,
+      agreementId: agreement._id,
+      agreementKey: agreement.key,
+      agreementVersion: agreement.version,
+      agreementContentHash: agreement.contentHash,
+      agreementTextSnapshot: agreement.content,
+      decision: 'rejected',
+      decisionReason: String(reason || '').trim(),
+      acceptedCheckbox: false,
+      signatureStorageRef: '',
+      signatureHash: '',
+      signatureByteLength: 0,
+      acceptedAt: now,
+      rejectedAt: now,
+    });
+  }
+
+  await stopActiveNormalTrackingForUser(reqUser._id, reqUser, 'Location Tracking agreement rejected');
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: reqUser.organizationId || null,
+    action: 'consent.rejected',
+    targetResource: 'ConsentRecord',
+    targetId: record._id,
+    outcome: 'success',
+    metadata: {
+      agreementId: String(agreement._id),
+      agreementKey: agreement.key,
+      agreementVersion: agreement.version,
+      reason: String(reason || '').trim(),
+    },
+  });
+
+  return record;
+}
+
+async function withdrawConsent({ agreementKey = 'location_tracking', reason = '' }, reqUser) {
+  const key = String(agreementKey || 'location_tracking').trim().toLowerCase();
+  const record = await ConsentRecord.findOne({
+    userId: reqUser._id,
+    agreementKey: key,
+  }).sort({ agreementVersion: -1, updatedAt: -1 });
+
+  if (!record || (record.decision || 'accepted') !== 'accepted') {
+    throw ApiError.notFound('No active accepted consent record found to withdraw');
+  }
+
+  record.decision = 'withdrawn';
+  record.decisionReason = String(reason || '').trim();
+  record.acceptedCheckbox = false;
+  record.withdrawnAt = new Date();
+  await record.save();
+
+  await stopActiveNormalTrackingForUser(reqUser._id, reqUser, 'Location Tracking consent withdrawn');
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id,
+    actorRole: reqUser.role,
+    organizationId: reqUser.organizationId || null,
+    action: 'consent.withdrawn',
+    targetResource: 'ConsentRecord',
+    targetId: record._id,
+    outcome: 'success',
+    metadata: {
+      agreementKey: key,
+      agreementVersion: record.agreementVersion,
+      reason: String(reason || '').trim(),
+    },
+  });
+
+  return record;
+}
+
 async function assertLocationTrackingConsent(userId, organizationId = null) {
   const agreements = await getApplicableAgreements(organizationId);
   const locationAgreement = agreements.find((a) => a.key === 'location_tracking' && a.mandatory);
@@ -277,7 +415,12 @@ async function assertLocationTrackingConsent(userId, organizationId = null) {
     agreementVersion: locationAgreement.version,
   }).lean();
 
-  if (!record || record.acceptedCheckbox !== true || !record.signatureStorageRef) {
+  if (
+    !record ||
+    (record.decision || 'accepted') !== 'accepted' ||
+    record.acceptedCheckbox !== true ||
+    !record.signatureStorageRef
+  ) {
     throw ApiError.forbidden(
       'Location Tracking requires your personal acceptance and digital signature on the current Location Tracking agreement.'
     );
@@ -312,7 +455,7 @@ async function grantAppAccessException({ userId, reason, agreementKey = 'locatio
   assertLeaderCanManageUser(reqUser, targetUser);
 
   if (targetUser.organizationId) {
-    await assertOrganizationFeature(targetUser.organizationId, 'consentManagement');
+    // Consent Management is always available as a separate view
   }
 
   if (targetUser.organizationId) {
@@ -372,7 +515,7 @@ async function revokeAppAccessException(exceptionId, reason = '', reqUser) {
     assertSameOrganization(reqUser, exception.organizationId);
   }
   if (targetUser?.organizationId || exception.organizationId) {
-    await assertOrganizationFeature(targetUser?.organizationId || exception.organizationId, 'consentManagement');
+    // Consent Management is always available as a separate view
   }
 
   if (exception.status === EXCEPTION_STATUS.REVOKED) {
@@ -405,9 +548,6 @@ async function revokeAppAccessException(exceptionId, reason = '', reqUser) {
 
 async function listConsentManagement(query = {}, reqUser) {
   const orgScope = resolveTenantScope(reqUser, query.organizationId);
-  if (orgScope && orgScope !== 'ALL') {
-    await assertOrganizationFeature(orgScope, 'consentManagement');
-  }
   const orgFilter = buildOrganizationFilter(orgScope);
   const agreementKey = String(query.agreementKey || 'location_tracking').trim().toLowerCase();
 
@@ -419,16 +559,8 @@ async function listConsentManagement(query = {}, reqUser) {
     role: { $ne: ROLES.ADMIN },
   };
 
-  if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const leaderGroups = getLeaderGroupIds(reqUser);
-    userFilter.$or = [
-      { collectionId: { $in: leaderGroups } },
-      { 'groupMemberships.collectionId': { $in: leaderGroups } },
-    ];
-  }
-
   const users = await User.find(userFilter)
-    .select('username email role organizationId collectionId groupMemberships')
+    .select('username fullName email role organizationId collectionId groupMemberships')
     .populate('organizationId', 'name code')
     .populate('collectionId', 'name')
     .lean();
@@ -438,11 +570,20 @@ async function listConsentManagement(query = {}, reqUser) {
   const activeAgreement = agreements.find((a) => a.key === agreementKey) || null;
 
   const [records, exceptions, auditHistory] = await Promise.all([
-    ConsentRecord.find({ userId: { $in: userIds }, agreementKey }).sort({ acceptedAt: -1 }).lean(),
+    ConsentRecord.find({ userId: { $in: userIds }, agreementKey }).sort({ updatedAt: -1, acceptedAt: -1 }).lean(),
     AppAccessException.find({ userId: { $in: userIds } }).sort({ createdAt: -1 }).lean(),
     AuditLog.find({
       ...orgFilter,
-      action: { $in: ['consent.accepted', 'consent.exception.grant', 'consent.exception.revoke', 'consent.agreement.publish'] },
+      action: {
+        $in: [
+          'consent.accepted',
+          'consent.rejected',
+          'consent.withdrawn',
+          'consent.exception.grant',
+          'consent.exception.revoke',
+          'consent.agreement.publish',
+        ],
+      },
     })
       .sort({ createdAt: -1 })
       .limit(50)
@@ -464,6 +605,7 @@ async function listConsentManagement(query = {}, reqUser) {
   }
 
   const accepted = [];
+  const rejected = [];
   const pending = [];
   const exceptionUsers = [];
 
@@ -471,13 +613,15 @@ async function listConsentManagement(query = {}, reqUser) {
     const uid = String(u._id);
     const rec = latestRecordByUser.get(uid);
     const activeEx = activeExceptionByUser.get(uid);
-    const isCurrentVersionAccepted = activeAgreement
+    const decision = rec?.decision || (rec ? 'accepted' : null);
+    const matchesVersion = activeAgreement
       ? Boolean(rec && rec.agreementVersion === activeAgreement.version)
       : Boolean(rec);
 
     const baseUser = {
       userId: uid,
-      username: u.username,
+      username: u.fullName || u.username,
+      handle: u.username,
       email: u.email || '',
       role: u.role,
       organizationId: u.organizationId?._id ? String(u.organizationId._id) : (u.organizationId ? String(u.organizationId) : null),
@@ -485,17 +629,34 @@ async function listConsentManagement(query = {}, reqUser) {
       groupName: u.collectionId?.name || '',
     };
 
-    if (isCurrentVersionAccepted && rec) {
+    if (matchesVersion && rec && decision === 'accepted') {
       accepted.push({
         ...baseUser,
         recordId: String(rec._id),
+        status: 'accepted',
         agreementVersion: rec.agreementVersion,
+        agreementTitle: activeAgreement?.title || 'Location Tracking Agreement',
+        agreementText: rec.agreementTextSnapshot || activeAgreement?.content || '',
+        signatureUrl: `/api/consents/records/${String(rec._id)}/signature`,
+        signatureHash: rec.signatureHash || '',
         acceptedAt: rec.acceptedAt,
+      });
+    } else if (matchesVersion && rec && (decision === 'rejected' || decision === 'withdrawn')) {
+      rejected.push({
+        ...baseUser,
+        recordId: String(rec._id),
+        status: decision,
+        agreementVersion: rec.agreementVersion,
+        agreementTitle: activeAgreement?.title || 'Location Tracking Agreement',
+        agreementText: rec.agreementTextSnapshot || activeAgreement?.content || '',
+        decisionReason: rec.decisionReason || '',
+        rejectedAt: rec.rejectedAt || rec.withdrawnAt || rec.updatedAt,
       });
     } else if (activeEx) {
       exceptionUsers.push({
         ...baseUser,
         exceptionId: String(activeEx._id),
+        status: 'exception',
         reason: activeEx.reason,
         grantedByName: activeEx.grantedByName,
         grantedAt: activeEx.grantedAt,
@@ -504,14 +665,25 @@ async function listConsentManagement(query = {}, reqUser) {
     } else {
       pending.push({
         ...baseUser,
+        status: 'pending',
         requiredVersion: activeAgreement?.version || null,
+        agreementTitle: activeAgreement?.title || 'Location Tracking Agreement',
+        agreementText: activeAgreement?.content || '',
       });
     }
   }
 
   return {
     agreement: activeAgreement,
+    counts: {
+      accepted: accepted.length,
+      rejected: rejected.length,
+      pending: pending.length,
+      exceptions: exceptionUsers.length,
+      total: users.length,
+    },
     accepted,
+    rejected,
     pending,
     exceptions: exceptionUsers,
     auditHistory: auditHistory.map((a) => ({ ...a, id: String(a._id) })),
@@ -548,6 +720,8 @@ module.exports = {
   getApplicableAgreements,
   getUserConsentStatus,
   acceptConsent,
+  rejectConsent,
+  withdrawConsent,
   assertLocationTrackingConsent,
   grantAppAccessException,
   revokeAppAccessException,

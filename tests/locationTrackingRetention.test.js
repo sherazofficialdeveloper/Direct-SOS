@@ -161,11 +161,11 @@ describe('Location Tracking, SOS Live Tracking (3h), Check-In/Out & Yellow Code 
   });
 
   test('Normal Tracking: 5-min cap, 30-day TTL index, user/admin stop, and upload rejection after stop/expiry', async () => {
-    // Verify 30-day TTL index on NormalTrackingLocation
+    // Verify configurable 30-day TTL index on NormalTrackingLocation (retentionExpiresAt)
     const indexes = NormalTrackingLocation.schema.indexes();
-    const ttlIdx = indexes.find(([fields]) => fields.createdAt === 1);
+    const ttlIdx = indexes.find(([fields]) => fields.retentionExpiresAt === 1);
     expect(ttlIdx).toBeTruthy();
-    expect(ttlIdx[1].expireAfterSeconds).toBe(THIRTY_DAYS_SECONDS);
+    expect(ttlIdx[1].expireAfterSeconds).toBe(0);
 
     // Start Normal Tracking
     const startRes = await request(app)

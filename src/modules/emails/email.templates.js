@@ -71,7 +71,7 @@ function userInvitationTemplate({
     `Invitation Link: ${universalUrl}`,
     `Mobile App Link: ${deepLinkUrl}`,
     '',
-    `This single-use invitation expires in 24 hours (${expiryIso}).`,
+    `This single-use invitation expires in 72 hours (${expiryIso}).`,
     'For your security, no password is included in this email. Activation is available only inside the dot SOS mobile application (Android or iOS).',
     `1. If dot SOS is already installed, open the link above to set your password inside the app.`,
     `2. If dot SOS is not installed:\n   - Android (Google Play): ${playStoreUrl}\n   - iOS (App Store): ${appStoreUrl}`,
@@ -87,7 +87,7 @@ function userInvitationTemplate({
       <a href="${escapeHtml(universalUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;">Accept dot SOS Invitation</a>
     </p>
     <p style="margin:0 0 12px;font-size:13px;color:#52525B;">
-      <strong>Valid for 24 hours</strong> (expires ${escapeHtml(expiryIso)}). Single-use link. No password is included in this email.
+      <strong>Valid for 72 hours</strong> (expires ${escapeHtml(expiryIso)}). Single-use link. No password is included in this email.
     </p>
     <div style="background-color:#F4F4F5;border-radius:8px;padding:12px 14px;font-size:13px;color:#3F3F46;">
       <strong>Mobile App Required:</strong> User accounts can only be activated inside the dot SOS mobile app.<br/>
@@ -132,7 +132,7 @@ function peopleLeaderInvitationTemplate({
     `Mobile App Link: ${deepLinkUrl}`,
     `Web Portal Link: ${webLink}`,
     '',
-    `This single-use invitation expires in 24 hours (${expiryIso}).`,
+    `This single-use invitation expires in 72 hours (${expiryIso}).`,
     'For your security, no password is included in this email. You will create your own password during activation.',
     '',
     'dot SOS Security Team',
@@ -145,7 +145,7 @@ function peopleLeaderInvitationTemplate({
       <a href="${escapeHtml(universalUrl)}" style="display:inline-block;background-color:#E4002B;color:#FFFFFF;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700;">Accept People Leader Invitation</a>
     </p>
     <p style="margin:0 0 12px;font-size:13px;color:#52525B;">
-      <strong>Valid for 24 hours</strong> (expires ${escapeHtml(expiryIso)}). Single-use link. No password is included in this email.
+      <strong>Valid for 72 hours</strong> (expires ${escapeHtml(expiryIso)}). Single-use link. No password is included in this email.
     </p>
     <div style="background-color:#F4F4F5;border-radius:8px;padding:12px 14px;font-size:13px;color:#3F3F46;">
       Mobile App Link: <code>${escapeHtml(deepLinkUrl)}</code><br/>

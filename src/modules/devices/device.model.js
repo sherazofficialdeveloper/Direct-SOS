@@ -18,6 +18,17 @@ const deviceAssociationSchema = new Schema(
     lastLogoutAt: { type: Date, default: null },
     loginCount: { type: Number, default: 1 },
     stayConfirmed: { type: Boolean, default: false },
+    status: {
+      type: String,
+      enum: Object.values(DEVICE_STATUS),
+      default: DEVICE_STATUS.ACTIVE,
+    },
+    blockedAt: { type: Date, default: null },
+    blockedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    blockReason: { type: String, trim: true, default: '' },
+    sessionRevokedBefore: { type: Date, default: null },
+    reactivatedAt: { type: Date, default: null },
+    reactivatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { _id: false }
 );

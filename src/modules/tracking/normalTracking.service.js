@@ -7,7 +7,7 @@ const schedulerService = require('../scheduler/scheduler.service');
 const auditService = require('../audit/audit.service');
 const ApiError = require('../../utils/ApiError');
 const { ROLES } = require('../../constants/roles');
-const { NORMAL_TRACKING_MAX_DURATION_MS } = require('../../constants/retention');
+const { NORMAL_TRACKING_MAX_DURATION_MS, NORMAL_TRACKING_TTL_SECONDS } = require('../../constants/retention');
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization, assertOrganizationFeature } = require('../../utils/tenantScope');
 
@@ -94,9 +94,20 @@ function assertValidCoordinates(latitude, longitude) {
   return { lat, lng };
 }
 
-async function startSession(reqUser) {
-  const user = await User.findById(reqUser.id);
-  if (!user) throw ApiError.notFound('User not found');
+async function startSession(reqUser, { targetUserId = null, deleteAfter30Days = true } = {}) {
+  let targetId = reqUser.id;
+  if (targetUserId && String(targetUserId) !== String(reqUser.id)) {
+    if (![ROLES.ADMIN, ROLES.PEOPLE_LEADER].includes(reqUser.role)) {
+      throw ApiError.forbidden('Only Admin or People Leader can request tracking for another user');
+    }
+    targetId = targetUserId;
+  }
+
+  const user = await User.findById(targetId);
+  if (!user || user.deletedAt) throw ApiError.notFound('User not found');
+  if (String(targetId) !== String(reqUser.id)) {
+    assertSameOrganization(reqUser, user.organizationId);
+  }
 
   await assertOrganizationFeature(user.organizationId, 'locationTracking');
   await consentService.assertLocationTrackingConsent(user._id, user.organizationId);
@@ -115,6 +126,10 @@ async function startSession(reqUser) {
 
   const startedAt = new Date();
   const expiresAt = new Date(startedAt.getTime() + NORMAL_TRACKING_MAX_DURATION_MS);
+  const autoDelete = deleteAfter30Days !== false;
+  const retentionExpiresAt = autoDelete
+    ? new Date(startedAt.getTime() + NORMAL_TRACKING_TTL_SECONDS * 1000)
+    : null;
 
   const session = await NormalTrackingSession.create({
     userId: user._id,
@@ -123,6 +138,10 @@ async function startSession(reqUser) {
     status: NORMAL_TRACKING_STATUS.ACTIVE,
     startedAt,
     expiresAt,
+    deleteAfter30Days: autoDelete,
+    retentionExpiresAt,
+    initiatedByUserId: reqUser._id || reqUser.id,
+    initiatedByRole: reqUser.role,
   });
 
   await schedulerService.scheduleJob(
@@ -164,6 +183,9 @@ async function uploadLocation(sessionId, reqUser, { latitude, longitude, accurac
     accuracy: accuracy ?? null,
     capturedAt: pingTime,
     source: source ? String(source).trim().toLowerCase() : null,
+    retentionExpiresAt: session.deleteAfter30Days === false
+      ? null
+      : (session.retentionExpiresAt || new Date(Date.now() + NORMAL_TRACKING_TTL_SECONDS * 1000)),
   });
 
   const currentCapturedAt = session.lastLocation?.capturedAt
@@ -201,12 +223,7 @@ async function assertCanManageSession(session, reqUser) {
   assertSameOrganization(reqUser, session.organizationId);
 
   if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const leaderGroups = getLeaderGroupIds(reqUser);
-    const targetUser = await User.findById(session.userId).select('collectionId groupMemberships').lean();
-    const targetGroups = getUserGroupIds(targetUser);
-    if (!targetGroups.some((g) => leaderGroups.includes(g))) {
-      throw ApiError.forbidden('You can only manage tracking sessions for users in your assigned groups');
-    }
+    // People Leaders can manage tracking sessions across their authorised organisation
   }
 
   return { isOwner: false };
@@ -264,15 +281,6 @@ async function listSessions(query = {}, reqUser) {
 
   if (reqUser.role === ROLES.USER) {
     filter.userId = reqUser.id;
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const leaderGroups = getLeaderGroupIds(reqUser);
-    const groupUsers = await User.find({
-      $or: [
-        { collectionId: { $in: leaderGroups } },
-        { 'groupMemberships.collectionId': { $in: leaderGroups } },
-      ],
-    }).select('_id').lean();
-    filter.userId = { $in: groupUsers.map((u) => u._id) };
   }
 
   if (query.status) {
@@ -326,8 +334,107 @@ async function getSessionLocations(sessionId, reqUser, query = {}) {
   };
 }
 
+async function getEligibleUsers(query = {}, reqUser) {
+  const scopeOrgId = resolveTenantScope(reqUser, query.organizationId);
+  const orgFilter = buildOrganizationFilter(scopeOrgId);
+  const users = await User.find({
+    ...orgFilter,
+    deletedAt: null,
+    pendingDeletion: { $ne: true },
+    status: 'active',
+    role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
+  })
+    .select('_id fullName username email role organizationId collectionId')
+    .populate('collectionId', 'name')
+    .sort({ fullName: 1, username: 1 })
+    .lean();
+
+  const results = [];
+  for (const u of users) {
+    let hasValidConsent = false;
+    try {
+      await consentService.assertLocationTrackingConsent(u._id, u.organizationId);
+      hasValidConsent = true;
+    } catch {
+      hasValidConsent = false;
+    }
+    results.push({
+      id: String(u._id),
+      fullName: u.fullName || u.username,
+      username: u.username,
+      email: u.email || '',
+      role: u.role,
+      groupName: u.collectionId?.name || '',
+      hasValidConsent,
+    });
+  }
+  return results;
+}
+
+async function updateRetention(sessionId, deleteAfter30Days, reqUser) {
+  const session = await NormalTrackingSession.findById(sessionId);
+  if (!session) throw ApiError.notFound('Tracking session not found');
+  await assertCanManageSession(session, reqUser);
+
+  const autoDelete = Boolean(deleteAfter30Days);
+  const baseDate = session.startedAt ? new Date(session.startedAt).getTime() : Date.now();
+  const nextRetentionExpiresAt = autoDelete
+    ? new Date(baseDate + NORMAL_TRACKING_TTL_SECONDS * 1000)
+    : null;
+
+  session.deleteAfter30Days = autoDelete;
+  session.retentionExpiresAt = nextRetentionExpiresAt;
+  await session.save();
+
+  await NormalTrackingLocation.updateMany(
+    { sessionId: session._id },
+    { $set: { retentionExpiresAt: nextRetentionExpiresAt } }
+  );
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id || reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: session.organizationId || null,
+    action: 'tracking.retention.update',
+    targetResource: 'NormalTrackingSession',
+    targetId: session._id,
+    outcome: 'success',
+    metadata: { deleteAfter30Days: autoDelete, retentionExpiresAt: nextRetentionExpiresAt },
+  }).catch(() => {});
+
+  return session;
+}
+
+async function deleteSession(sessionId, reqUser) {
+  const session = await NormalTrackingSession.findById(sessionId);
+  if (!session) throw ApiError.notFound('Tracking session not found');
+  await assertCanManageSession(session, reqUser);
+
+  const deletedLocations = await NormalTrackingLocation.deleteMany({ sessionId: session._id });
+  await NormalTrackingSession.deleteOne({ _id: session._id });
+
+  await auditService.recordAuditEvent({
+    actorId: reqUser._id || reqUser.id,
+    actorRole: reqUser.role,
+    organizationId: session.organizationId || null,
+    action: 'tracking.session.delete',
+    targetResource: 'NormalTrackingSession',
+    targetId: session._id,
+    outcome: 'success',
+    metadata: {
+      targetUserId: String(session.userId),
+      deletedLocationCount: deletedLocations.deletedCount || 0,
+    },
+  }).catch(() => {});
+
+  return { deletedSessionId: String(session._id), deletedLocations: deletedLocations.deletedCount || 0 };
+}
+
 module.exports = {
   startSession,
+  getEligibleUsers,
+  updateRetention,
+  deleteSession,
   uploadLocation,
   stopSession,
   listSessions,

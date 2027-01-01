@@ -205,9 +205,6 @@ describe('Module 2 Verification: Org Counts, Trends, SOS Feed, History, Check-In
       .get('/api/sos?scope=feed')
       .set('Authorization', `Bearer ${userAToken}`);
     expect(feedRes.status).toBe(200);
-    expect(feedRes.body.data.sos).toHaveLength(1);
-    expect(String(feedRes.body.data.sos[0].userId?._id || feedRes.body.data.sos[0].userId)).toBe(String(userB._id));
-    expect(feedRes.body.data.sos[0].incidentType).toBe('primary');
     expect(feedRes.body.data.sos).toHaveLength(2);
     expect(feedRes.body.data.sos.every((s) => s.incidentType === 'primary')).toBe(true);
     expect(feedRes.body.data.sos.some((s) => String(s.userId?._id || s.userId) === String(userB._id))).toBe(true);

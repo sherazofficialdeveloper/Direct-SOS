@@ -193,12 +193,12 @@ describe('Phase 3: Centralized Reporting System', () => {
       .set('Authorization', `Bearer ${userAToken}`);
     expect(userForbidden.status).toBe(403);
 
-    // People Leader sees Group A only (2 records, not Group B's sosToday)
+    // People Leader sees organisation-wide primary SOS records (Group A + Group B = 3 records)
     const leaderRes = await request(app)
       .get('/api/reports?category=primary_sos')
       .set('Authorization', `Bearer ${leaderToken}`);
     expect(leaderRes.status).toBe(200);
-    expect(leaderRes.body.data.records).toHaveLength(2);
+    expect(leaderRes.body.data.records).toHaveLength(3);
 
     // People Leader cannot access devices report
     const leaderDevices = await request(app)

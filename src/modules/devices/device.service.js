@@ -178,7 +178,14 @@ async function handleLoginDevice({ user, deviceInfo }) {
     return device;
   }
 
-  if (device.status === DEVICE_STATUS.BLOCKED) {
+  const existingAssoc = Array.isArray(device.associatedUsers)
+    ? device.associatedUsers.find((assoc) => String(assoc.userId) === String(user._id))
+    : null;
+  const isBlockedForUser = existingAssoc
+    ? existingAssoc.status === DEVICE_STATUS.BLOCKED
+    : device.status === DEVICE_STATUS.BLOCKED;
+
+  if (isBlockedForUser) {
     await DeviceLoginEvent.create({
       deviceRef: device._id,
       deviceId: device.deviceId,
@@ -198,10 +205,17 @@ async function handleLoginDevice({ user, deviceInfo }) {
       occurredAt: now,
     });
 
-    throw ApiError.forbidden('This device has been blocked by an administrator.');
+    throw ApiError.forbidden('This account has been deactivated on this device.');
   }
 
-  if (device.status !== DEVICE_STATUS.ACTIVE) {
+  if (existingAssoc && !Object.values(DEVICE_STATUS).includes(existingAssoc.status)) {
+    existingAssoc.status = DEVICE_STATUS.ACTIVE;
+  }
+
+  if (
+    !Object.values(DEVICE_STATUS).includes(device.status) ||
+    (device.status !== DEVICE_STATUS.ACTIVE && !existingAssoc)
+  ) {
     device.status = DEVICE_STATUS.ACTIVE;
   }
 
@@ -220,7 +234,6 @@ async function handleLoginDevice({ user, deviceInfo }) {
   device.lastUserName = user.username;
   device.lastUserEmail = user.email;
 
-  const existingAssoc = device.associatedUsers.find((assoc) => String(assoc.userId) === String(user._id));
   const wasStayConfirmed = Boolean(existingAssoc?.stayConfirmed);
   if (existingAssoc) {
     existingAssoc.userName = user.username;
@@ -228,6 +241,7 @@ async function handleLoginDevice({ user, deviceInfo }) {
     existingAssoc.organizationId = orgId;
     existingAssoc.lastLoginAt = now;
     existingAssoc.loginCount = (existingAssoc.loginCount || 0) + 1;
+    if (!existingAssoc.status) existingAssoc.status = DEVICE_STATUS.ACTIVE;
   } else {
     device.associatedUsers.push({
       userId: user._id,
@@ -238,6 +252,7 @@ async function handleLoginDevice({ user, deviceInfo }) {
       lastLoginAt: now,
       loginCount: 1,
       stayConfirmed: false,
+      status: DEVICE_STATUS.ACTIVE,
     });
   }
 
@@ -256,7 +271,8 @@ async function handleLoginDevice({ user, deviceInfo }) {
     occurredAt: now,
   });
 
-  if (isCrossAccount || !wasStayConfirmed) {
+  // Stay-enabled exact Device + User combinations generate NO login notifications
+  if (!wasStayConfirmed) {
     await notifySuperAdminsOfDeviceEvent({
       eventType,
       device,
@@ -362,7 +378,7 @@ async function getDeviceById(id) {
   return { device, events };
 }
 
-async function updateDeviceStatus(id, status, actor, reason = '') {
+async function updateDeviceStatus(id, status, actor, reason = '', targetUserId = null) {
   if (!Object.values(DEVICE_STATUS).includes(status)) {
     throw ApiError.badRequest(`status must be one of: ${Object.values(DEVICE_STATUS).join(', ')}`);
   }
@@ -372,25 +388,75 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
   }
 
   const now = new Date();
-  device.status = status;
-  if (status === DEVICE_STATUS.BLOCKED) {
-    device.blockedAt = now;
-    device.blockedBy = actor._id || actor.id;
-    device.blockReason = String(reason || '').trim();
-    device.sessionRevokedBefore = now;
-    if (Array.isArray(device.associatedUsers)) {
-      device.associatedUsers.forEach((assoc) => {
-        assoc.stayConfirmed = false;
-      });
+  const actorId = actor._id || actor.id;
+  const trimmedReason = String(reason || '').trim();
+  const assoc = targetUserId && Array.isArray(device.associatedUsers)
+    ? device.associatedUsers.find((a) => String(a.userId) === String(targetUserId))
+    : null;
+
+  if (targetUserId && !assoc) {
+    throw ApiError.notFound('Account association not found on this device');
+  }
+
+  if (assoc) {
+    assoc.status = status;
+    if (status === DEVICE_STATUS.BLOCKED) {
+      assoc.blockedAt = now;
+      assoc.blockedBy = actorId;
+      assoc.blockReason = trimmedReason;
+      assoc.sessionRevokedBefore = now;
+      assoc.stayConfirmed = false;
+    } else {
+      assoc.reactivatedAt = now;
+      assoc.reactivatedBy = actorId;
+    }
+    const anyActive = device.associatedUsers.some((a) => (a.status || DEVICE_STATUS.ACTIVE) === DEVICE_STATUS.ACTIVE);
+    device.status = anyActive ? DEVICE_STATUS.ACTIVE : DEVICE_STATUS.BLOCKED;
+    if (!anyActive) {
+      device.blockedAt = now;
+      device.blockedBy = actorId;
+      device.blockReason = trimmedReason;
+    } else {
+      device.reactivatedAt = now;
+      device.reactivatedBy = actorId;
     }
   } else {
-    device.reactivatedAt = now;
-    device.reactivatedBy = actor._id || actor.id;
+    device.status = status;
+    if (status === DEVICE_STATUS.BLOCKED) {
+      device.blockedAt = now;
+      device.blockedBy = actorId;
+      device.blockReason = trimmedReason;
+      device.sessionRevokedBefore = now;
+      if (Array.isArray(device.associatedUsers)) {
+        device.associatedUsers.forEach((item) => {
+          item.status = DEVICE_STATUS.BLOCKED;
+          item.blockedAt = now;
+          item.blockedBy = actorId;
+          item.blockReason = trimmedReason;
+          item.sessionRevokedBefore = now;
+          item.stayConfirmed = false;
+        });
+      }
+    } else {
+      device.reactivatedAt = now;
+      device.reactivatedBy = actorId;
+      if (Array.isArray(device.associatedUsers)) {
+        device.associatedUsers.forEach((item) => {
+          item.status = DEVICE_STATUS.ACTIVE;
+          item.reactivatedAt = now;
+          item.reactivatedBy = actorId;
+        });
+      }
+    }
   }
   await device.save();
 
   if (status === DEVICE_STATUS.BLOCKED) {
-    wsHub.disconnectDeviceClients(device.deviceId, 'Device session revoked');
+    if (assoc?.userId) {
+      wsHub.disconnectDeviceUserClients(device.deviceId, assoc.userId, 'Account deactivated on this device');
+    } else {
+      wsHub.disconnectDeviceClients(device.deviceId, 'Device session revoked');
+    }
   }
 
   const eventType = status === DEVICE_STATUS.BLOCKED
@@ -401,10 +467,13 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
     deviceRef: device._id,
     deviceId: device.deviceId,
     eventType,
-    organizationId: device.organizationId,
+    userId: assoc?.userId || targetUserId || null,
+    userName: assoc?.userName || '',
+    userEmail: assoc?.userEmail || '',
+    organizationId: assoc?.organizationId || device.organizationId,
     actorId: actor._id || actor.id,
     actorName: actor.username || '',
-    metadata: { reason: String(reason || '').trim() },
+    metadata: { reason: String(reason || '').trim(), targetUserId: assoc?.userId ? String(assoc.userId) : null },
     occurredAt: now,
   });
 
@@ -412,6 +481,7 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
     await notifySuperAdminsOfDeviceEvent({
       eventType: DEVICE_EVENT_TYPES.DEVICE_BLOCKED,
       device,
+      user: assoc ? { _id: assoc.userId, username: assoc.userName, email: assoc.userEmail } : null,
       actor,
       occurredAt: now,
     });
@@ -420,13 +490,14 @@ async function updateDeviceStatus(id, status, actor, reason = '') {
   await auditService.recordAuditEvent({
     actorId: actor._id || actor.id,
     actorRole: actor.role || ROLES.ADMIN,
-    organizationId: device.organizationId || null,
+    organizationId: assoc?.organizationId || device.organizationId || null,
     action: status === DEVICE_STATUS.BLOCKED ? 'device.deactivate' : 'device.activate',
     targetResource: 'Device',
     targetId: device._id,
     outcome: 'success',
     metadata: {
       deviceId: device.deviceId,
+      userId: assoc?.userId ? String(assoc.userId) : null,
       status,
       reason: String(reason || '').trim(),
     },
@@ -456,6 +527,7 @@ async function markDeviceStay(id, actor, targetUserId = null) {
   device.reactivatedBy = actor._id || actor.id;
   device.lastActivityAt = now;
   assoc.stayConfirmed = true;
+  assoc.status = DEVICE_STATUS.ACTIVE;
   await device.save();
 
   await DeviceLoginEvent.create({

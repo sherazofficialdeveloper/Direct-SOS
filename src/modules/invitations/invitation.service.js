@@ -23,7 +23,7 @@ const { resolveTenantScope, buildOrganizationFilter } = require('../../utils/ten
 const { parsePagination, buildPaginationMeta } = require('../../utils/paginate');
 const escapeRegex = require('../../utils/escapeRegex');
 
-const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
+const INVITATION_TTL_MS = 72 * 60 * 60 * 1000;
 
 function generateRawToken() {
   return crypto.randomBytes(32).toString('base64url');

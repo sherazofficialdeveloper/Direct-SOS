@@ -162,17 +162,6 @@ async function generateReport(query = {}, reqUser) {
     }
     if (!isAdmin && !isLeader) {
       filter[userField] = reqUser.id;
-    } else if (isLeader) {
-      if (collectionField) {
-        if (query.groupId && permittedCollectionIds.includes(String(query.groupId))) {
-          filter[collectionField] = query.groupId;
-        } else if (query.groupId && !permittedCollectionIds.includes(String(query.groupId))) {
-          filter[collectionField] = { $in: [] };
-        } else {
-          filter[collectionField] = { $in: permittedCollectionIds };
-        }
-      }
-      if (query.userId) filter[userField] = query.userId;
     } else {
       if (query.groupId && collectionField) filter[collectionField] = query.groupId;
       if (query.userId) filter[userField] = query.userId;
@@ -258,9 +247,7 @@ async function generateReport(query = {}, reqUser) {
       filter.role = ROLES.PEOPLE_LEADER;
     }
     Object.assign(filter, buildCreatedAtRange(dateFilter, 'createdAt') || {});
-    if (isLeader) {
-      filter.collectionId = { $in: permittedCollectionIds };
-    } else if (query.groupId) {
+    if (query.groupId) {
       filter.collectionId = query.groupId;
     }
     if (query.status && query.status !== 'all') filter.status = query.status;

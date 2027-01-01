@@ -10,6 +10,8 @@ const {
   listCollectionsValidation,
   listCollectionUsersValidation,
   removeCollectionUserValidation,
+  assignCollectionLeadersValidation,
+  addCollectionUsersValidation,
 } = require('./collection.validation');
 const collectionController = require('./collection.controller');
 
@@ -25,6 +27,8 @@ router.patch('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), updateCollecti
 router.get('/:id/deletion-impact', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.getCollectionDeletionImpact);
 router.delete('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), collectionIdParamValidation, validateRequest, collectionController.deleteCollection);
 router.get('/:id/users', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), listCollectionUsersValidation, validateRequest, collectionController.listCollectionUsers);
-router.delete('/:id/users/:userId', authorize(ROLES.ADMIN), removeCollectionUserValidation, validateRequest, collectionController.removeCollectionUser);
+router.post('/:id/users', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), addCollectionUsersValidation, validateRequest, collectionController.addCollectionUsers);
+router.put('/:id/leaders', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), assignCollectionLeadersValidation, validateRequest, collectionController.assignCollectionLeaders);
+router.delete('/:id/users/:userId', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), removeCollectionUserValidation, validateRequest, collectionController.removeCollectionUser);
 
 module.exports = router;

@@ -327,15 +327,9 @@ async function listCheckIns(query = {}, reqUser) {
     pendingDeletion: { $ne: true },
   };
 
-  if (reqUser.role === ROLES.ADMIN) {
+  if (reqUser.role === ROLES.ADMIN || reqUser.role === ROLES.PEOPLE_LEADER) {
     if (query.userId) filter.userId = query.userId;
     if (query.groupId) filter.collectionId = query.groupId;
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const permitted = getLeaderCollectionIds(reqUser);
-    filter.collectionId = query.groupId && permitted.includes(String(query.groupId))
-      ? query.groupId
-      : { $in: permitted };
-    if (query.userId) filter.userId = query.userId;
   } else {
     filter.userId = reqUser.id;
   }
@@ -353,10 +347,26 @@ async function listCheckIns(query = {}, reqUser) {
     }
   }
 
+  if (query.search && String(query.search).trim()) {
+    const regex = new RegExp(String(query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const orgScope = buildOrganizationFilter(resolveTenantScope(reqUser, query.organizationId));
+    const [matchingUsers, matchingGroups] = await Promise.all([
+      User.find({ ...orgScope, $or: [{ username: regex }, { email: regex }] }).select('_id').lean(),
+      require('../collections/collection.model').find({ ...orgScope, name: regex }).select('_id').lean(),
+    ]);
+    filter.$or = [
+      { userId: { $in: matchingUsers.map((u) => u._id) } },
+      { collectionId: { $in: matchingGroups.map((g) => g._id) } },
+      { 'checkInLocation.address': regex },
+      { 'checkOutLocation.address': regex },
+    ];
+  }
+
   const [items, total] = await Promise.all([
     CheckIn.find(filter)
       .populate('userId', 'username email mobileNumber')
       .populate('collectionId', 'name type')
+      .populate('organizationId', 'name type code')
       .sort({ checkInAt: -1 })
       .skip(skip)
       .limit(limit),
@@ -369,19 +379,13 @@ async function listCheckIns(query = {}, reqUser) {
 async function getCheckInById(id, reqUser) {
   const record = await CheckIn.findById(id)
     .populate('userId', 'username email mobileNumber')
-    .populate('collectionId', 'name type');
+    .populate('collectionId', 'name type')
+    .populate('organizationId', 'name type code');
   if (!record) throw ApiError.notFound('Check-In record not found');
   assertSameOrganization(reqUser, record.organizationId);
 
   if (reqUser.role === ROLES.USER && String(record.userId?._id || record.userId) !== String(reqUser.id)) {
     throw ApiError.forbidden('You do not have permission to view this Check-In record');
-  }
-  if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const permitted = getLeaderCollectionIds(reqUser);
-    const cid = String(record.collectionId?._id || record.collectionId || '');
-    if (!permitted.includes(cid)) {
-      throw ApiError.forbidden('You do not have permission to view this Check-In record');
-    }
   }
   return record;
 }

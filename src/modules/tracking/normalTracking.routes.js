@@ -1,7 +1,9 @@
 const express = require('express');
 const { param, body } = require('express-validator');
 const authenticate = require('../../middlewares/authenticate');
+const authorize = require('../../middlewares/authorize');
 const validateRequest = require('../../middlewares/validateRequest');
+const { ROLES } = require('../../constants/roles');
 const normalTrackingController = require('./normalTracking.controller');
 
 const router = express.Router();
@@ -21,9 +23,12 @@ const locationBody = [
 ];
 
 router.post('/start', normalTrackingController.startSession);
+router.get('/eligible-users', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), normalTrackingController.getEligibleUsers);
 router.get('/sessions', normalTrackingController.listSessions);
 router.post('/:id/location', [...sessionIdParam, ...locationBody], validateRequest, normalTrackingController.uploadLocation);
 router.post('/:id/stop', sessionIdParam, validateRequest, normalTrackingController.stopSession);
+router.patch('/:id/retention', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), [...sessionIdParam, body('deleteAfter30Days').isBoolean()], validateRequest, normalTrackingController.updateRetention);
+router.delete('/:id', authorize(ROLES.ADMIN, ROLES.PEOPLE_LEADER), sessionIdParam, validateRequest, normalTrackingController.deleteSession);
 router.get('/:id/locations', sessionIdParam, validateRequest, normalTrackingController.getSessionLocations);
 
 module.exports = router;
