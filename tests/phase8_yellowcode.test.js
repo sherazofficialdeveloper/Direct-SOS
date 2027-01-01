@@ -74,11 +74,11 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
     expect(outsideGroupRes.status).toBe(200);
     expect(outsideGroupRes.body.data.triggeredAlerts).toHaveLength(0);
 
-    // User A2 outside 50m (~220m away) -> 0 alerts
+    // User A2 outside 200m (~333m away) -> 0 alerts
     const farRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8156, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
+      .send({ latitude: -37.8166, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(farRes.body.data.triggeredAlerts).toHaveLength(0);
 
     // User A2 enters within ~22m -> 1 alert
@@ -96,11 +96,11 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
       .send({ latitude: -37.8137, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     expect(stayRes.body.data.triggeredAlerts).toHaveLength(0);
 
-    // User A2 exits (>50m) then re-enters (<50m) -> triggers fresh alert
+    // User A2 exits (>200m) then re-enters (<200m) -> triggers fresh alert
     await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
-      .send({ latitude: -37.8156, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
+      .send({ latitude: -37.8166, longitude: 144.9631, accuracy: 10, capturedAt: new Date().toISOString() });
     const reenterRes = await request(app)
       .post('/api/yellow-codes/proximity-check')
       .set('Authorization', `Bearer ${userA2Token}`)
@@ -127,7 +127,7 @@ describe('Phase 8: Yellow Code & 50-Metre Geofencing', () => {
       .set('Authorization', `Bearer ${userA2Token}`);
     expect(listA.status).toBe(200);
     expect(listA.body.data.geofences).toHaveLength(1);
-    expect(listA.body.data.geofences[0].radiusMeters).toBe(50);
+    expect(listA.body.data.geofences[0].radiusMeters).toBe(200);
 
     const listB = await request(app)
       .get('/api/yellow-codes/active-geofences')

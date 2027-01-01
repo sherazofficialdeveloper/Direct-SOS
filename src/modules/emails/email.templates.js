@@ -177,6 +177,7 @@ function monthlyReportTemplate({ organizationName, periodKey, timezone, metricsS
     `- Total Incidents & Alerts: ${metricsSnapshot.totalSos ?? 0}`,
     `- Primary SOS: ${metricsSnapshot.primarySos ?? 0}`,
     `- Assistant SOS: ${metricsSnapshot.assistantSos ?? 0}`,
+    `- Assistance (Non-emergency): ${metricsSnapshot.assistantSos ?? 0}`,
     `- Yellow Code: ${metricsSnapshot.yellowCodeCount ?? 0}`,
     `- Welfare Check: ${metricsSnapshot.welfareCheckCount ?? 0}`,
     `- Check-Ins: ${metricsSnapshot.checkInCount ?? 0}`,
@@ -190,6 +191,7 @@ function monthlyReportTemplate({ organizationName, periodKey, timezone, metricsS
       <tr><td>Total Incidents &amp; Alerts</td><td align="right"><strong>${escapeHtml(metricsSnapshot.totalSos ?? 0)}</strong></td></tr>
       <tr><td>Primary SOS</td><td align="right"><strong>${escapeHtml(metricsSnapshot.primarySos ?? 0)}</strong></td></tr>
       <tr><td>Assistant SOS</td><td align="right"><strong>${escapeHtml(metricsSnapshot.assistantSos ?? 0)}</strong></td></tr>
+      <tr><td>Assistance (Non-emergency)</td><td align="right"><strong>${escapeHtml(metricsSnapshot.assistantSos ?? 0)}</strong></td></tr>
       <tr><td>Yellow Code</td><td align="right"><strong>${escapeHtml(metricsSnapshot.yellowCodeCount ?? 0)}</strong></td></tr>
       <tr><td>Welfare Check</td><td align="right"><strong>${escapeHtml(metricsSnapshot.welfareCheckCount ?? 0)}</strong></td></tr>
       <tr><td>Check-Ins</td><td align="right"><strong>${escapeHtml(metricsSnapshot.checkInCount ?? 0)}</strong></td></tr>

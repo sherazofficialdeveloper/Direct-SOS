@@ -11,7 +11,7 @@ const { parsePagination, buildPaginationMeta } = require('../../utils/paginate')
 const { resolveTenantScope, buildOrganizationFilter, assertSameOrganization } = require('../../utils/tenantScope');
 const wsHub = require('../../services/realtime/wsHub');
 
-const GEOFENCE_RADIUS_METERS = 50;
+const GEOFENCE_RADIUS_METERS = 200;
 const MAX_GEOFENCE_ACCURACY_METERS = 100;
 
 function haversineMeters(lat1, lon1, lat2, lon2) {

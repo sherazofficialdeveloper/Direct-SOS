@@ -83,7 +83,7 @@ async function dispatchNotification(sos, user, collection) {
     }
 
     const isAssistant = sos.incidentType === SOS_TYPES.ASSISTANT;
-    const title = isAssistant ? `Assistant SOS — ${user.username}` : `SOS Alert — ${user.username}`;
+    const title = isAssistant ? `Assistance (Non-emergency) — ${user.username}` : `SOS Alert — ${user.username}`;
     const body = `Collection: ${collection.name}`;
     const data = { sosId: sos._id.toString(), incidentType: sos.incidentType || SOS_TYPES.PRIMARY };
 

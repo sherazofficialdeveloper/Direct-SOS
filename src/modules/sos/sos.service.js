@@ -398,6 +398,11 @@ async function listSos(query, reqUser) {
     filter.userId = { $ne: reqUser.id };
     filter.incidentType = { $ne: SOS_TYPES.ASSISTANT };
     filter.status = SOS_STATUS.ACTIVE;
+    if (query.status && query.status !== 'all') {
+      filter.status = query.status === SOS_STATUS.DEACTIVATED ? '__none__' : query.status;
+    } else {
+      filter.status = { $ne: SOS_STATUS.DEACTIVATED };
+    }
   } else {
     // Default for ROLES.USER: own non-deactivated SOS records (Safety History)
     filter.userId = reqUser.id;

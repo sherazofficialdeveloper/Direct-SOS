@@ -242,6 +242,7 @@ async function buildMonthlyWorkbook({ orgName, periodKey, timezone, metricsSnaps
         { metric: 'Total Incidents & Alerts', value: metricsSnapshot.totalSos },
         { metric: 'Primary SOS', value: metricsSnapshot.primarySos },
         { metric: 'Assistant SOS', value: metricsSnapshot.assistantSos },
+        { metric: 'Assistance (Non-emergency)', value: metricsSnapshot.assistantSos },
         { metric: 'Yellow Code', value: metricsSnapshot.yellowCodeCount },
         { metric: 'Welfare Check', value: metricsSnapshot.welfareCheckCount },
         { metric: 'Check-Ins', value: metricsSnapshot.checkInCount },

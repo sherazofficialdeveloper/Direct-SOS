@@ -10,6 +10,17 @@ function stripHeaderInjection(value) {
   return String(value || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
+function normalizeFromAddress(rawFrom) {
+  const cleaned = stripHeaderInjection(rawFrom);
+  if (!cleaned) return '';
+  if (cleaned.includes('<') && cleaned.includes('>')) return cleaned;
+  const match = /^(.+?)\s+([^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)$/.exec(cleaned);
+  if (match) {
+    return `${match[1].trim()} <${match[2].trim()}>`;
+  }
+  return cleaned;
+}
+
 function isValidRecipientEmail(value) {
   const email = stripHeaderInjection(value);
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !isPlaceholder(email);
@@ -66,6 +77,7 @@ async function sendViaResend({ to, subject, body, html, attachments }) {
   try {
     const payloadBody = {
       from: env.email.from,
+      from: normalizeFromAddress(env.email.from),
       to: [to],
       subject,
       text: body,
