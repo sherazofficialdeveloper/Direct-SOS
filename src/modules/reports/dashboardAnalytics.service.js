@@ -11,7 +11,9 @@ const Agreement = require('../consents/agreement.model');
 const ConsentRecord = require('../consents/consentRecord.model');
 const AppAccessException = require('../consents/appAccessException.model');
 const AuditLog = require('../audit/auditLog.model');
+const Notification = require('../notifications/notification.model');
 const ApiError = require('../../utils/ApiError');
+const escapeRegex = require('../../utils/escapeRegex');
 const { ROLES } = require('../../constants/roles');
 const { SOS_TYPES, USER_STATUS } = require('../../constants/sosConstants');
 const { resolveTenantScope, buildOrganizationFilter } = require('../../utils/tenantScope');
@@ -39,14 +41,35 @@ function resolveDateRangeFromQuery(query = {}) {
   if (!preset || preset === 'all') {
     return { startDate: null, endDate: null, label: 'All available records' };
   }
-  const daysMap = { '7d': 7, '30d': 30, '90d': 90 };
+  const daysMap = { '7d': 7, '30d': 30, '90d': 90, '12m': 365 };
   const days = daysMap[preset];
   if (!days) {
-    throw ApiError.badRequest('Invalid preset. Supported values: 7d, 30d, 90d, all');
+    throw ApiError.badRequest('Invalid preset. Supported values: 7d, 30d, 90d, 12m, all');
   }
   const endDate = new Date();
   const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
-  return { startDate, endDate, label: `Last ${days} days` };
+  return { startDate, endDate, label: preset === '12m' ? 'Last 12 months' : `Last ${days} days` };
+}
+
+function computeTrendDelta(currentCount, previousCount) {
+  const current = Number(currentCount) || 0;
+  const previous = Number(previousCount) || 0;
+  if (previous <= 0) {
+    return {
+      currentCount: current,
+      previousCount: previous,
+      trendDirection: current > 0 ? 'up' : 'flat',
+      percentChange: null,
+    };
+  }
+  const diff = current - previous;
+  const percentChange = Math.round((diff / previous) * 100);
+  return {
+    currentCount: current,
+    previousCount: previous,
+    trendDirection: diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat',
+    percentChange,
+  };
 }
 
 function buildRecentMonthKeys(count = 6, endDate = new Date()) {
@@ -164,8 +187,21 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     ? { organizationId: new mongoose.Types.ObjectId(String(orgScope)) }
     : orgFilter;
 
+  const extraEntityFilter = {};
+  if (query.groupId && mongoose.Types.ObjectId.isValid(String(query.groupId))) {
+    extraEntityFilter.collectionId = new mongoose.Types.ObjectId(String(query.groupId));
+  }
+  if (query.userId && mongoose.Types.ObjectId.isValid(String(query.userId))) {
+    extraEntityFilter.userId = new mongoose.Types.ObjectId(String(query.userId));
+  }
+  if (query.suburb && String(query.suburb).trim()) {
+    const subRx = new RegExp(escapeRegex(String(query.suburb).trim()), 'i');
+    extraEntityFilter['location.address'] = subRx;
+  }
+
   const aggSosFilter = {
     ...aggOrgFilter,
+    ...extraEntityFilter,
     pendingDeletion: { $ne: true },
     ...(hasDateRange ? { createdAt: createdRange } : {}),
   };
@@ -372,6 +408,246 @@ async function getDashboardAnalytics(query = {}, reqUser) {
     yellowCode: yellowMap.get(periodKey) || 0,
   }));
 
+  // Equivalent comparison period for Module 6 Trend Analysis
+  let prevCreatedRange = null;
+  if (dateRange.startDate && dateRange.endDate) {
+    const windowMs = Math.max(24 * 60 * 60 * 1000, dateRange.endDate.getTime() - dateRange.startDate.getTime());
+    prevCreatedRange = {
+      $gte: new Date(dateRange.startDate.getTime() - windowMs),
+      $lt: dateRange.startDate,
+    };
+  }
+  const prevAggSosFilter = prevCreatedRange
+    ? { ...aggOrgFilter, ...extraEntityFilter, pendingDeletion: { $ne: true }, createdAt: prevCreatedRange }
+    : null;
+
+  const [
+    groupBreakdownAgg,
+    prevGroupBreakdownAgg,
+    userBreakdownAgg,
+    prevUserBreakdownAgg,
+    hotspotAgg,
+    prevHotspotAgg,
+    prevPrimaryCount,
+    prevAssistantCount,
+    dailyPatternAgg,
+    categoryTrendAgg,
+    sosResponseDocs,
+    notifStatsAgg,
+  ] = await Promise.all([
+    Sos.aggregate([
+      { $match: { ...aggSosFilter, collectionId: { $ne: null } } },
+      { $group: { _id: '$collectionId', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 5 },
+      { $lookup: { from: 'collections', localField: '_id', foreignField: '_id', as: 'group' } },
+      { $unwind: { path: '$group', preserveNullAndEmptyArrays: true } },
+    ]),
+    prevAggSosFilter
+      ? Sos.aggregate([
+          { $match: { ...prevAggSosFilter, collectionId: { $ne: null } } },
+          { $group: { _id: '$collectionId', count: { $sum: 1 } } },
+        ])
+      : Promise.resolve([]),
+    Sos.aggregate([
+      { $match: { ...aggSosFilter, userId: { $ne: null } } },
+      { $group: { _id: '$userId', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 5 },
+      { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'user' } },
+      { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
+    ]),
+    prevAggSosFilter
+      ? Sos.aggregate([
+          { $match: { ...prevAggSosFilter, userId: { $ne: null } } },
+          { $group: { _id: '$userId', count: { $sum: 1 } } },
+        ])
+      : Promise.resolve([]),
+    Sos.aggregate([
+      {
+        $match: {
+          ...aggSosFilter,
+          $or: [
+            { 'location.address': { $exists: true, $nin: ['', null] } },
+            { 'location.latitude': { $ne: null }, 'location.longitude': { $ne: null } },
+          ],
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $cond: [
+              { $and: [{ $ne: ['$location.address', null] }, { $ne: ['$location.address', ''] }] },
+              '$location.address',
+              {
+                $concat: [
+                  { $toString: { $round: ['$location.latitude', 3] } },
+                  ', ',
+                  { $toString: { $round: ['$location.longitude', 3] } },
+                ],
+              },
+            ],
+          },
+          count: { $sum: 1 },
+          latitude: { $first: '$location.latitude' },
+          longitude: { $first: '$location.longitude' },
+        },
+      },
+      { $sort: { count: -1 } },
+      { $limit: 5 },
+    ]),
+    prevAggSosFilter
+      ? Sos.aggregate([
+          {
+            $match: {
+              ...prevAggSosFilter,
+              $or: [
+                { 'location.address': { $exists: true, $nin: ['', null] } },
+                { 'location.latitude': { $ne: null }, 'location.longitude': { $ne: null } },
+              ],
+            },
+          },
+          {
+            $group: {
+              _id: {
+                $cond: [
+                  { $and: [{ $ne: ['$location.address', null] }, { $ne: ['$location.address', ''] }] },
+                  '$location.address',
+                  {
+                    $concat: [
+                      { $toString: { $round: ['$location.latitude', 3] } },
+                      ', ',
+                      { $toString: { $round: ['$location.longitude', 3] } },
+                    ],
+                  },
+                ],
+              },
+              count: { $sum: 1 },
+            },
+          },
+        ])
+      : Promise.resolve([]),
+    prevAggSosFilter
+      ? Sos.countDocuments({ ...prevAggSosFilter, incidentType: { $ne: SOS_TYPES.ASSISTANT } })
+      : Promise.resolve(0),
+    prevAggSosFilter
+      ? Sos.countDocuments({ ...prevAggSosFilter, incidentType: SOS_TYPES.ASSISTANT })
+      : Promise.resolve(0),
+    Sos.aggregate([
+      { $match: aggSosFilter },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+          primary: { $sum: { $cond: [{ $ne: ['$incidentType', SOS_TYPES.ASSISTANT] }, 1, 0] } },
+          assistant: { $sum: { $cond: [{ $eq: ['$incidentType', SOS_TYPES.ASSISTANT] }, 1, 0] } },
+          total: { $sum: 1 },
+        },
+      },
+      { $sort: { _id: -1 } },
+      { $limit: 14 },
+    ]),
+    YellowCode.aggregate([
+      {
+        $match: {
+          ...aggOrgFilter,
+          pendingDeletion: { $ne: true },
+          ...(hasDateRange ? { createdAt: createdRange } : {}),
+          riskCategory: { $exists: true, $nin: ['', null] },
+        },
+      },
+      { $group: { _id: '$riskCategory', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 5 },
+    ]),
+    Sos.find(aggSosFilter)
+      .select('status activatedAt createdAt resolvedAt deactivatedAt dispatchMetrics')
+      .lean(),
+    Notification.aggregate([
+      {
+        $match: {
+          ...aggOrgFilter,
+          pendingDeletion: { $ne: true },
+          ...(hasDateRange ? { createdAt: createdRange } : {}),
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          sent: { $sum: { $cond: [{ $in: ['$deliveryStatus', ['sent', 'delivered']] }, 1, 0] } },
+          delivered: { $sum: { $cond: [{ $eq: ['$deliveryStatus', 'delivered'] }, 1, 0] } },
+          read: { $sum: { $cond: [{ $eq: ['$isRead', true] }, 1, 0] } },
+          acknowledged: { $sum: { $cond: [{ $ne: ['$acknowledgedAt', null] }, 1, 0] } },
+        },
+      },
+    ]),
+  ]);
+
+  const prevGroupMap = new Map(prevGroupBreakdownAgg.map((g) => [String(g._id), g.count]));
+  const prevUserMap = new Map(prevUserBreakdownAgg.map((u) => [String(u._id), u.count]));
+  const prevHotspotMap = new Map(prevHotspotAgg.map((h) => [String(h._id), h.count]));
+
+  const groupBreakdown = groupBreakdownAgg.map((g) => ({
+    id: String(g._id),
+    name: g.group?.name || 'Group',
+    ...computeTrendDelta(g.count, prevAggSosFilter ? (prevGroupMap.get(String(g._id)) || 0) : 0),
+    periodLabel: dateRange.label,
+  }));
+
+  const userBreakdown = userBreakdownAgg.map((u) => ({
+    id: String(u._id),
+    name: u.user?.fullName || u.user?.username || 'Member',
+    ...computeTrendDelta(u.count, prevAggSosFilter ? (prevUserMap.get(String(u._id)) || 0) : 0),
+    periodLabel: dateRange.label,
+  }));
+
+  const suburbHotspots = hotspotAgg.map((h) => ({
+    name: h._id,
+    latitude: Number.isFinite(Number(h.latitude)) ? Number(h.latitude) : null,
+    longitude: Number.isFinite(Number(h.longitude)) ? Number(h.longitude) : null,
+    ...computeTrendDelta(h.count, prevAggSosFilter ? (prevHotspotMap.get(String(h._id)) || 0) : 0),
+    periodLabel: dateRange.label,
+  }));
+
+  const notifSummary = notifStatsAgg[0] || { total: 0, sent: 0, delivered: 0, read: 0, acknowledged: 0 };
+  const actionTakenCount = sosResponseDocs.filter((s) => ['resolved', 'deactivated', 'cancelled'].includes(String(s.status || ''))).length;
+  const latencies = sosResponseDocs
+    .map((s) => s.dispatchMetrics?.dispatchLatencyMs)
+    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+  const avgDispatchMs = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : null;
+
+  const trendAnalysis = {
+    comparisonAvailable: Boolean(prevAggSosFilter),
+    periodLabel: dateRange.label,
+    topTrendingGroup: groupBreakdown[0] || null,
+    topTrendingUser: userBreakdown[0] || null,
+    suburbHotspots,
+    groupBreakdown,
+    userBreakdown,
+    sosAnalysis: {
+      primary: computeTrendDelta(primarySos, prevAggSosFilter ? prevPrimaryCount : 0),
+      assistant: computeTrendDelta(assistantSos, prevAggSosFilter ? prevAssistantCount : 0),
+      dailyPatterns: dailyPatternAgg.map((d) => ({
+        date: d._id,
+        primary: d.primary,
+        assistant: d.assistant,
+        total: d.total,
+      })).reverse(),
+    },
+    responseTimeAnalytics: {
+      triggered: sosResponseDocs.length,
+      sent: notifSummary.sent || 0,
+      delivered: notifSummary.delivered || 0,
+      read: notifSummary.read || 0,
+      acknowledged: notifSummary.acknowledged || 0,
+      actionTaken: actionTakenCount,
+      avgDispatchMs,
+    },
+    categoryTrends: categoryTrendAgg.map((c) => ({ category: c._id, count: c.count })),
+    hashtagsSupported: false,
+    hashtagsDataGap: 'Hashtags are not currently collected in the SOS or safety event schemas.',
+  };
+
   return {
     scope: {
       role: reqUser.role,
@@ -421,6 +697,7 @@ async function getDashboardAnalytics(query = {}, reqUser) {
       exceptions: consentExceptions,
     },
     monthlyTrends,
+    trendAnalysis,
     recentSos: recentSosDocs.map((s) => ({
       id: String(s._id),
       incidentType: s.incidentType || SOS_TYPES.PRIMARY,

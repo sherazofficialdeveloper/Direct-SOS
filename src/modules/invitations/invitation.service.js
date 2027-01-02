@@ -261,18 +261,6 @@ async function listInvitations(query = {}, reqUser) {
     const rx = new RegExp(escapeRegex(String(query.search).trim()), 'i');
     filter.$or = [{ email: rx }, { fullName: rx }];
   }
-  if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const permittedGroupIds = getLeaderPermittedGroupIds(reqUser);
-    filter.intendedRole = ROLES.USER;
-    filter.$and = [
-      {
-        $or: [
-          { createdBy: reqUser._id },
-          ...(permittedGroupIds.length > 0 ? [{ groupIds: { $in: permittedGroupIds } }] : []),
-        ],
-      },
-    ];
-  }
 
   // Opportunistically mark expired pending invitations in scope
   await Invitation.updateMany(

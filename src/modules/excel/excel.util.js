@@ -41,14 +41,54 @@ async function buildWorkbookBuffer(sheets) {
     }));
 
     const headerRow = sheet.getRow(1);
-    headerRow.font = { bold: true };
+    headerRow.height = 24;
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E293B' },
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+
+    if (sheetDef.freezeHeader !== false) {
+      sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    }
+
+    if (sheetDef.autoFilter !== false && columns.length > 0) {
+      const lastColLetter = sheet.getColumn(columns.length).letter;
+      sheet.autoFilter = {
+        from: 'A1',
+        to: `${lastColLetter}1`,
+      };
+    }
 
     for (const row of sheetDef.rows || []) {
       const sanitizedRow = {};
       for (const col of columns) {
         sanitizedRow[col.key] = sanitizeExcelCell(row[col.key]);
       }
-      sheet.addRow(sanitizedRow);
+      const added = sheet.addRow(sanitizedRow);
+      added.alignment = { vertical: 'middle', wrapText: Boolean(sheetDef.wrapText) };
+    }
+
+    if (Array.isArray(sheetDef.validations)) {
+      const colIndexByKey = new Map(columns.map((col, idx) => [col.key, idx + 1]));
+      const maxRows = Math.max(200, (sheetDef.rows || []).length + 50);
+      for (const val of sheetDef.validations) {
+        const colIdx = colIndexByKey.get(val.colKey);
+        if (!colIdx || !Array.isArray(val.formulae) || val.formulae.length === 0) continue;
+        const colLetter = sheet.getColumn(colIdx).letter;
+        for (let r = 2; r <= maxRows; r += 1) {
+          sheet.getCell(`${colLetter}${r}`).dataValidation = {
+            type: 'list',
+            allowBlank: val.allowBlank !== false,
+            formulae: val.formulae,
+            showErrorMessage: true,
+            errorTitle: val.errorTitle || 'Invalid Selection',
+            error: val.error || 'Please choose a valid option from the dropdown list.',
+          };
+        }
+      }
     }
   }
 

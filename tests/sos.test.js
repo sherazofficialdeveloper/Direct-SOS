@@ -451,8 +451,8 @@ describe('SOS activation + dispatch (component failure isolation)', () => {
   test('SOS is ACTIVE immediately and dispatch runs each component independently', async () => {
     const collection = await createCollection();
     const { token, user } = await createUserAndLogin({ collectionId: collection._id });
-    // Another active collection member so recipients exist for sms/push/notifications.
-    await createUserAndLogin({ collectionId: collection._id, email: 'member@example.com' });
+    // An active group-assigned People Leader so recipients exist for sms/push/notifications.
+    await createUserAndLogin({ collectionId: collection._id, role: ROLES.PEOPLE_LEADER, email: 'leader@example.com' });
 
     const created = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
     const sosId = created.body.data.sos.id;
@@ -818,22 +818,22 @@ describe('Emergency link (public, unauthenticated)', () => {
 });
 
 describe('Notifications', () => {
-  test('activating an SOS creates a notification for admins and other collection members, but not the creator', async () => {
+  test('activating an SOS creates a notification for assigned People Leaders, not ordinary users or the creator', async () => {
     const collection = await createCollection();
     const { token, user } = await createUserAndLogin({ collectionId: collection._id });
-    const { token: adminToken } = await createUserAndLogin({ role: ROLES.ADMIN });
+    const { token: leaderToken } = await createUserAndLogin({ collectionId: collection._id, role: ROLES.PEOPLE_LEADER });
     const { token: memberToken } = await createUserAndLogin({ collectionId: collection._id });
 
     const created = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
     const sosId = created.body.data.sos.id;
     await wait(ACTIVATION_WAIT_MS);
 
-    const adminNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${adminToken}`);
-    expect(adminNotifs.body.data.notifications.some((n) => n.sosId && n.sosId._id === sosId)).toBe(true);
-    expect(adminNotifs.body.data.notifications[0].title).toContain(user.username);
+    const leaderNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${leaderToken}`);
+    expect(leaderNotifs.body.data.notifications.some((n) => n.sosId && n.sosId._id === sosId)).toBe(true);
+    expect(leaderNotifs.body.data.notifications[0].title).toContain(user.username);
 
     const memberNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${memberToken}`);
-    expect(memberNotifs.body.data.notifications.length).toBeGreaterThan(0);
+    expect(memberNotifs.body.data.notifications.length).toBe(0);
 
     const ownNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${token}`);
     expect(ownNotifs.body.data.notifications.length).toBe(0); // creator does not notify themselves
@@ -843,6 +843,7 @@ describe('Notifications', () => {
     const collection = await createCollection();
     const { token } = await createUserAndLogin({ collectionId: collection._id });
     const { token: adminToken } = await createUserAndLogin({ role: ROLES.ADMIN });
+    const { token: leaderToken } = await createUserAndLogin({ collectionId: collection._id, role: ROLES.PEOPLE_LEADER });
 
     const created = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
     const sosId = created.body.data.sos.id;
@@ -851,10 +852,10 @@ describe('Notifications', () => {
 
     const activeOnly = await request(app)
       .get('/api/notifications?onlyActive=true')
-      .set('Authorization', `Bearer ${adminToken}`);
+      .set('Authorization', `Bearer ${leaderToken}`);
     expect(activeOnly.body.data.notifications.length).toBe(0);
 
-    const all = await request(app).get('/api/notifications').set('Authorization', `Bearer ${adminToken}`);
+    const all = await request(app).get('/api/notifications').set('Authorization', `Bearer ${leaderToken}`);
     expect(all.body.data.notifications.length).toBeGreaterThan(0); // still present, just not "active"
 
     const stillInDb = await Notification.countDocuments({});
@@ -864,15 +865,15 @@ describe('Notifications', () => {
   test('a user can mark their own notification as read, and cannot mark another user\'s', async () => {
     const collection = await createCollection();
     const { token } = await createUserAndLogin({ collectionId: collection._id });
-    const { token: adminToken } = await createUserAndLogin({ role: ROLES.ADMIN });
+    const { token: leaderToken } = await createUserAndLogin({ collectionId: collection._id, role: ROLES.PEOPLE_LEADER });
     const { token: otherAdminToken } = await createUserAndLogin({ role: ROLES.ADMIN });
 
     const created = await request(app).post('/api/sos').set('Authorization', `Bearer ${token}`).send({});
     await wait(ACTIVATION_WAIT_MS);
     void created;
 
-    const adminNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${adminToken}`);
-    const notifId = adminNotifs.body.data.notifications[0].id;
+    const leaderNotifs = await request(app).get('/api/notifications').set('Authorization', `Bearer ${leaderToken}`);
+    const notifId = leaderNotifs.body.data.notifications[0].id;
 
     const wrongUserRes = await request(app)
       .patch(`/api/notifications/${notifId}/read`)
@@ -881,7 +882,7 @@ describe('Notifications', () => {
 
     const rightUserRes = await request(app)
       .patch(`/api/notifications/${notifId}/read`)
-      .set('Authorization', `Bearer ${adminToken}`);
+      .set('Authorization', `Bearer ${leaderToken}`);
     expect(rightUserRes.status).toBe(200);
     expect(rightUserRes.body.data.notification.isRead).toBe(true);
   });

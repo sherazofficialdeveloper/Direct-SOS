@@ -89,7 +89,7 @@ describe('Phase 6 & 7: Primary SOS vs Assistant SOS Scopes', () => {
     const primaryRecipients = await notificationService.getRecipientsForSos(primarySos);
     const primaryIds = primaryRecipients.map((u) => String(u._id));
     expect(primaryIds).toContain(String(leaderA._id));
-    expect(primaryIds).toContain(String(userA2._id));
+    expect(primaryIds).not.toContain(String(userA2._id));
     expect(primaryIds).not.toContain(String(userA1._id));
 
     const assistantSos = await Sos.create({

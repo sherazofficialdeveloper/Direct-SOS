@@ -112,6 +112,11 @@ const userSchema = new Schema(
       trim: true,
       default: null, // null means "use the global default template"
     },
+    suburb: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     mfa: {
       enabled: { type: Boolean, default: false },
       method: { type: String, enum: ['email', 'totp'], default: 'email' },

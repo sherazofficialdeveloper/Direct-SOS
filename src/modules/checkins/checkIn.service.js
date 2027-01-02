@@ -56,6 +56,8 @@ async function findAuthorizedGroupLeaders(organizationId, collectionIds, excludi
   return User.find({
     organizationId,
     deletedAt: null,
+    isDeleted: { $ne: true },
+    pendingDeletion: { $ne: true },
     status: 'active',
     _id: { $ne: excludingUserId },
     $and: [
@@ -126,9 +128,13 @@ async function checkIn(reqUser, body = {}) {
   }
 
   if (created.organizationId) {
+    const userGroupIds = Array.from(new Set([
+      ...(primaryCollectionId ? [String(primaryCollectionId)] : []),
+      ...((user.groupMemberships || []).map((m) => String(m?.collectionId?._id || m?.collectionId || '')).filter(Boolean)),
+    ]));
     const leaders = await findAuthorizedGroupLeaders(
       created.organizationId,
-      primaryCollectionId ? [primaryCollectionId] : [],
+      userGroupIds,
       user._id,
     ).catch(() => []);
     if (leaders.length) {
@@ -215,9 +221,15 @@ async function checkOut(reqUser, body = {}) {
   }
   // Notify authorized People Leaders in the organization/group (non-blocking)
   if (checkedOut.organizationId) {
+    const checkoutUser = await User.findById(reqUser.id).select('collectionId groupMemberships').lean().catch(() => null);
+    const checkoutGroupIds = Array.from(new Set([
+      ...(checkedOut.collectionId ? [String(checkedOut.collectionId)] : []),
+      ...(checkoutUser?.collectionId ? [String(checkoutUser.collectionId)] : []),
+      ...((checkoutUser?.groupMemberships || []).map((m) => String(m?.collectionId?._id || m?.collectionId || '')).filter(Boolean)),
+    ]));
     const leaders = await findAuthorizedGroupLeaders(
       checkedOut.organizationId,
-      checkedOut.collectionId ? [checkedOut.collectionId] : [],
+      checkoutGroupIds,
       reqUser.id,
     ).catch(() => []);
     if (leaders.length > 0) {

@@ -209,12 +209,12 @@ describe('Push dispatch targets the correct user\'s registered devices', () => {
   test('push component succeeds when a recipient has a registered device; notification tab entry exists regardless', async () => {
     const collection = await Collection.create({ type: 'family', name: 'Test', emergencyCallNumber: '15' });
     const creator = await createUserAndLogin({ collectionId: collection._id });
-    const admin = await createUserAndLogin({ role: ROLES.ADMIN });
+    const leader = await createUserAndLogin({ role: ROLES.PEOPLE_LEADER, collectionId: collection._id });
 
     await request(app)
       .post('/api/push-tokens')
-      .set('Authorization', 'Bearer ' + admin.token)
-      .send({ token: 'admin-device', platform: 'android' });
+      .set('Authorization', 'Bearer ' + leader.token)
+      .send({ token: 'leader-device', platform: 'android' });
 
     const created = await request(app).post('/api/sos').set('Authorization', 'Bearer ' + creator.token).send({});
     const sosId = created.body.data.sos.id;
@@ -223,14 +223,14 @@ describe('Push dispatch targets the correct user\'s registered devices', () => {
     const sosDoc = await Sos.findById(sosId);
     expect(sosDoc.components.push.status).toBe(COMPONENT_STATUS.SUCCESS);
 
-    const notifRes = await request(app).get('/api/notifications').set('Authorization', 'Bearer ' + admin.token);
+    const notifRes = await request(app).get('/api/notifications').set('Authorization', 'Bearer ' + leader.token);
     expect(notifRes.body.data.notifications.length).toBeGreaterThan(0);
   });
 
   test('push component is marked failed (not skipped, not success) when recipients exist but none have a registered device — SOS itself is unaffected', async () => {
     const collection = await Collection.create({ type: 'family', name: 'Test2', emergencyCallNumber: '15' });
     const creator = await createUserAndLogin({ collectionId: collection._id });
-    await createUserAndLogin({ role: ROLES.ADMIN }); // recipient exists, registers no device
+    await createUserAndLogin({ role: ROLES.PEOPLE_LEADER, collectionId: collection._id }); // recipient exists, registers no device
 
     const created = await request(app).post('/api/sos').set('Authorization', 'Bearer ' + creator.token).send({});
     const sosId = created.body.data.sos.id;
@@ -244,16 +244,16 @@ describe('Push dispatch targets the correct user\'s registered devices', () => {
   test('a user with multiple devices can receive push attempts on all of them', async () => {
     const collection = await Collection.create({ type: 'family', name: 'Test3', emergencyCallNumber: '15' });
     const creator = await createUserAndLogin({ collectionId: collection._id });
-    const admin = await createUserAndLogin({ role: ROLES.ADMIN });
+    const leader = await createUserAndLogin({ role: ROLES.PEOPLE_LEADER, collectionId: collection._id });
 
     await request(app)
       .post('/api/push-tokens')
-      .set('Authorization', 'Bearer ' + admin.token)
-      .send({ token: 'admin-phone', platform: 'ios' });
+      .set('Authorization', 'Bearer ' + leader.token)
+      .send({ token: 'leader-phone', platform: 'ios' });
     await request(app)
       .post('/api/push-tokens')
-      .set('Authorization', 'Bearer ' + admin.token)
-      .send({ token: 'admin-tablet', platform: 'android' });
+      .set('Authorization', 'Bearer ' + leader.token)
+      .send({ token: 'leader-tablet', platform: 'android' });
 
     const created = await request(app).post('/api/sos').set('Authorization', 'Bearer ' + creator.token).send({});
     const sosId = created.body.data.sos.id;
@@ -261,7 +261,7 @@ describe('Push dispatch targets the correct user\'s registered devices', () => {
 
     const sosDoc = await Sos.findById(sosId);
     expect(sosDoc.components.push.status).toBe(COMPONENT_STATUS.SUCCESS);
-    const deviceCount = await PushToken.countDocuments({ userId: admin.user._id });
+    const deviceCount = await PushToken.countDocuments({ userId: leader.user._id });
     expect(deviceCount).toBe(2);
   });
 
@@ -269,13 +269,13 @@ describe('Push dispatch targets the correct user\'s registered devices', () => {
     const collection = await Collection.create({ type: 'family', name: 'Test4', emergencyCallNumber: '15' });
     const userA = await createUserAndLogin({ collectionId: collection._id });
     const userB = await createUserAndLogin({ collectionId: collection._id });
-    const admin = await createUserAndLogin({ role: ROLES.ADMIN });
+    const leader = await createUserAndLogin({ role: ROLES.PEOPLE_LEADER, collectionId: collection._id });
 
     const sosA = await request(app).post('/api/sos').set('Authorization', 'Bearer ' + userA.token).send({});
     const sosB = await request(app).post('/api/sos').set('Authorization', 'Bearer ' + userB.token).send({});
     await wait(ACTIVATION_WAIT_MS);
 
-    const notifRes = await request(app).get('/api/notifications').set('Authorization', 'Bearer ' + admin.token);
+    const notifRes = await request(app).get('/api/notifications').set('Authorization', 'Bearer ' + leader.token);
     const sosIds = notifRes.body.data.notifications.map((n) => n.sosId && n.sosId._id);
     expect(sosIds).toContain(sosA.body.data.sos.id);
     expect(sosIds).toContain(sosB.body.data.sos.id);

@@ -459,6 +459,17 @@ describe('Module 3 Verification: Device Management & Notification Delivery Statu
 
   test('Duplicate notification creation for same SOS and recipient is prevented', async () => {
     const notificationService = require('../src/modules/notifications/notification.service');
+    const leader = new User({
+      username: 'mod3.dup.leader',
+      email: 'mod3.dup.leader@example.com',
+      mobileNumber: '+61400777099',
+      role: ROLES.PEOPLE_LEADER,
+      organizationId: orgA._id,
+      collectionId: groupA._id,
+      status: 'active',
+    });
+    await leader.setPassword('Password123!');
+    await leader.save();
     const sos = await Sos.create({
       userId: userA._id,
       organizationId: orgA._id,

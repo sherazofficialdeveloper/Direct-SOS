@@ -42,55 +42,32 @@ async function getRecipientsForSos(sos) {
     ...((triggerUser?.groupMemberships || []).map(m => String(m.collectionId?._id || m.collectionId)).filter(Boolean)),
   ]));
 
+  if (groupIds.length === 0) return [];
+
   const orgFilter = sos.organizationId ? { organizationId: sos.organizationId } : {};
 
-  // Assistant SOS notifies assigned People Leader(s) ONLY — never other Users.
-  if (sos.incidentType === SOS_TYPES.ASSISTANT) {
-    return User.find({
-      deletedAt: null,
-      status: USER_STATUS.ACTIVE,
-      ...orgFilter,
-      _id: { $ne: sos.userId },
-      $or: [
-        { role: ROLES.PEOPLE_LEADER },
-        ...(groupIds.length > 0
-          ? [{ groupMemberships: { $elemMatch: { collectionId: { $in: groupIds }, role: { $in: ['boss', 'people leader'] } } } }]
-          : []),
-      ],
-      ...(groupIds.length > 0
-        ? {
-            $and: [
-              {
-                $or: [
-                  { collectionId: { $in: groupIds } },
-                  { 'groupMemberships.collectionId': { $in: groupIds } },
-                ],
-              },
-            ],
-          }
-        : { collectionId: sos.collectionId }),
-    });
-  }
-
-  const userGroupCondition = groupIds.length > 0
-    ? {
-        role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] },
-        ...orgFilter,
-        _id: { $ne: sos.userId },
+  // Both Primary SOS and Assistance SOS notify ONLY active, non-deleted People Leaders
+  // assigned to the triggering user's relevant group(s) within the same organization.
+  return User.find({
+    deletedAt: null,
+    isDeleted: { $ne: true },
+    pendingDeletion: { $ne: true },
+    status: USER_STATUS.ACTIVE,
+    ...orgFilter,
+    _id: { $ne: sos.userId },
+    $and: [
+      {
+        $or: [
+          { role: ROLES.PEOPLE_LEADER },
+          { groupMemberships: { $elemMatch: { collectionId: { $in: groupIds }, role: { $in: ['boss', 'people leader'] } } } },
+        ],
+      },
+      {
         $or: [
           { collectionId: { $in: groupIds } },
           { 'groupMemberships.collectionId': { $in: groupIds } },
         ],
-      }
-    : { role: { $in: [ROLES.USER, ROLES.PEOPLE_LEADER] }, ...orgFilter, collectionId: sos.collectionId, _id: { $ne: sos.userId } };
-
-  return User.find({
-    deletedAt: null,
-    status: USER_STATUS.ACTIVE,
-    $or: [
-      { role: ROLES.ADMIN },
-      { role: ROLES.USER, ...orgFilter, collectionId: sos.collectionId, _id: { $ne: sos.userId } },
-      userGroupCondition,
+      },
     ],
   });
 }

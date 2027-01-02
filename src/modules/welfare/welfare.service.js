@@ -120,6 +120,7 @@ async function escalateToPeopleLeaders(cycle, reasonNote) {
         ],
         status: USER_STATUS.ACTIVE,
         deletedAt: null,
+        isDeleted: {$ne: true},
         pendingDeletion: {$ne: true},
       }).select('_id').lean()
     : [];
@@ -627,16 +628,6 @@ async function listWelfareCycles(query = {}, reqUser) {
   };
   if (reqUser.role === ROLES.USER) {
     filter.userId = reqUser.id;
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const permitted = [];
-    if (reqUser.collectionId) permitted.push(String(reqUser.collectionId._id || reqUser.collectionId));
-    for (const m of reqUser.groupMemberships || []) {
-      const cid = m?.collectionId?._id || m?.collectionId;
-      if (cid) permitted.push(String(cid));
-    }
-    filter.collectionId = query.groupId && permitted.includes(String(query.groupId))
-      ? query.groupId
-      : { $in: permitted };
   } else {
     if (query.groupId) filter.collectionId = query.groupId;
     if (query.userId) filter.userId = query.userId;

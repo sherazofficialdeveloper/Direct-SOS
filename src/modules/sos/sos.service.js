@@ -173,25 +173,33 @@ async function getSosById(id, reqUser) {
   }
   const isOwnerOrAdmin = isAdmin(reqUser) || String(sos.userId) === String(reqUser.id);
   if (!isOwnerOrAdmin) {
-    const requester = await User.findById(reqUser.id).select('collectionId groupMemberships status role deletedAt');
-    const isCollectionMember = requester
+    const requester = await User.findById(reqUser.id).select('collectionId groupMemberships status role deletedAt isDeleted');
+    const isActiveOrgLeader = requester
+      && requester.role === ROLES.PEOPLE_LEADER
       && requester.status === USER_STATUS.ACTIVE
       && !requester.deletedAt
-      && [ROLES.USER, ROLES.PEOPLE_LEADER].includes(requester.role)
-      && (
-        (requester.collectionId && String(requester.collectionId) === String(sos.collectionId)) ||
-        (requester.groupMemberships || []).some(m => String(m.collectionId?._id || m.collectionId) === String(sos.collectionId))
-      );
-    if (!isCollectionMember) {
-      throw ApiError.forbidden('You do not have permission to access this SOS');
-    }
+      && !requester.isDeleted;
+    if (!isActiveOrgLeader) {
+      const isCollectionMember = requester
+        && requester.status === USER_STATUS.ACTIVE
+        && !requester.deletedAt
+        && !requester.isDeleted
+        && [ROLES.USER, ROLES.PEOPLE_LEADER].includes(requester.role)
+        && (
+          (requester.collectionId && String(requester.collectionId) === String(sos.collectionId)) ||
+          (requester.groupMemberships || []).some(m => String(m.collectionId?._id || m.collectionId) === String(sos.collectionId))
+        );
+      if (!isCollectionMember) {
+        throw ApiError.forbidden('You do not have permission to access this SOS');
+      }
 
-    // A collection member may only access an SOS while it is active. Once an
-    // admin deactivates it, notification/detail/media/live-location access
-    // must stop immediately. Owners and admins retain their existing access
-    // to the historical SOS record.
-    if (sos.status !== SOS_STATUS.ACTIVE) {
-      throw ApiError.notFound('SOS not found');
+      // A collection member may only access an SOS while it is active. Once an
+      // admin deactivates it, notification/detail/media/live-location access
+      // must stop immediately. Owners and admins retain their existing access
+      // to the historical SOS record.
+      if (sos.status !== SOS_STATUS.ACTIVE) {
+        throw ApiError.notFound('SOS not found');
+      }
     }
   }
   await enforceLiveLocationExpiry(sos);
@@ -1139,16 +1147,8 @@ async function listActiveSosLiveTracking(query = {}, reqUser) {
   };
   if (reqUser.role === ROLES.USER) {
     filter.userId = reqUser.id;
-  } else if (reqUser.role === ROLES.PEOPLE_LEADER) {
-    const leaderGroups = [];
-    if (reqUser.collectionId) leaderGroups.push(String(reqUser.collectionId));
-    if (Array.isArray(reqUser.groupMemberships)) {
-      for (const m of reqUser.groupMemberships) {
-        const cid = m?.collectionId?._id || m?.collectionId;
-        if (cid) leaderGroups.push(String(cid));
-      }
-    }
-    filter.collectionId = { $in: leaderGroups };
+  } else if (reqUser.role === ROLES.PEOPLE_LEADER && query.collectionId) {
+    filter.collectionId = query.collectionId;
   }
 
   const activeList = await Sos.find(filter)
